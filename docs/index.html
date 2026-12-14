@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="用知潮追踪新动态、对照会议原文、填充历史资料，把剩余的 Token 变成可检索的个人数字资产。">
+<title>知潮 Zhichao · 本地情报看板</title>
+<style>
+*{box-sizing:border-box}
+body,h1,h2,p,figure{margin:0}
+body{font:17px/1.8 "Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;color:#0c2344;background:#f5f8fd}
+main{max-width:1440px;margin:auto;background:white}
+img{display:block;width:100%;height:auto}
+a{color:inherit;text-underline-offset:5px}
+a:hover{color:#2670ec}
+.banner{background:#eff6ff}
+.banner h1{position:absolute;clip-path:inset(100%);width:1px;height:1px;overflow:hidden}
+.strip,footer,section{display:flex;justify-content:space-between;align-items:center;padding:24px 5.55%;gap:28px}
+.strip{background:#0c2344;color:white;font-size:clamp(14px,1.6vw,21px);font-weight:600}
+.strip p{margin-right:auto}
+.strip a{white-space:nowrap}
+.strip a:hover{color:#9bdeff}
+.strip .get{color:#0c2344;background:white;text-decoration:none;border-radius:8px;padding:9px 20px}
+.strip .get:hover{background:#b3e8ff;color:#0c2344}
+section{padding-block:clamp(50px,6vw,90px);gap:5%}
+.copy{flex:1}
+.copy b{font:600 clamp(14px,1.6vw,20px)/1.5 monospace;color:#135aec;letter-spacing:.08em}
+h2{font-size:clamp(30px,3.45vw,51px);line-height:1.35;margin:18px 0}
+.copy p{color:#465d78;font-size:clamp(16px,1.56vw,22px)}
+figure{width:57%;border:1px solid #d8e4f2;border-radius:16px;overflow:hidden;box-shadow:0 14px 42px #15355a12}
+.history{background:#eff6ff;flex-direction:row-reverse}
+footer{font-size:14px;flex-wrap:wrap}
+footer span{color:#52677e}
+@media(max-width:800px){
+section,.history{flex-direction:column;align-items:stretch;gap:26px}
+figure{width:100%;border-radius:10px}
+.strip,footer{gap:16px;flex-wrap:wrap}
+.strip p{flex-basis:100%}
+.strip .get{margin-left:auto}
+}
+@media(max-width:600px){
+.banner{position:relative;overflow:hidden;display:flex;flex-direction:column}
+.banner h1{position:static;clip-path:none;width:auto;height:auto;padding:30px 6% 0;font-size:clamp(30px,8.5vw,48px);line-height:1.34}
+.banner h1 span{display:block;margin-bottom:18px;font-size:19px}
+.banner h1 strong{color:#135aec}
+.banner img{width:190%;max-width:none;align-self:flex-end;clip-path:inset(0 0 0 47.37%);margin-top:8px}
+}
+</style>
+</head>
+<body>
+<main>
+<header class="banner">
+<h1><span>知潮　ZHICHAO</span>把剩余的 Token<br><strong>变成个人数字资产</strong></h1>
+<img src="zhichao.png" width="1440" height="620" alt="追踪新动态，补齐历史，保留原文出处。">
+</header>
+<div class="strip"><p>本地情报看板　 /　 Node.js 24.9+　 /　 零第三方依赖</p>
+<a href="https://github.com/YangRkai/zhichao-board#快速上手">查看文档</a>
+<a class="get" href="https://github.com/YangRkai/zhichao-board/archive/refs/heads/main.zip">下载源码 ↓</a></div>
+<section>
+<div class="copy"><b>01　 /　 BRIEFING</b>
+<h2>一场会议，<br>到底改变了什么？</h2>
+<p>先读 AI 的核心判断，再看事实摘要。跳到机遇或边界，了解谁可能受益、还缺哪些证据。想核对细节，直接打开会议原文和对照资料。</p></div>
+<figure><a href="report.gif"><img src="report.gif" width="1024" height="744" alt="会议深读动图，演示从概览切换到变化、机遇和原文依据。点击查看大图。"></a></figure>
+</section>
+<section class="history">
+<div class="copy"><b>02　 /　 BACKFILL</b>
+<h2>给一个专题，<br>把时间往前推。</h2>
+<p>让联网 Agent 或搜索 API 逐段查找历史资料。跳过重复原文，下次接着查。结果按月保存在本机，可以直接搜索，也可以交给本地 AI 阅读。</p></div>
+<figure><a href="fill.gif"><img src="fill.gif" width="1024" height="744" alt="历史填充动图，演示填写临时专题、限定轮数并复制目标指令。点击查看大图。"></a></figure>
+</section>
+<footer><strong>知潮　/　Zhichao</strong><span>演示使用虚构资料。联网采集会消耗 Agent 或 API 额度。</span><a href="https://github.com/YangRkai/zhichao-board">GitHub　/　MIT</a></footer>
+</main>
+</body></html>

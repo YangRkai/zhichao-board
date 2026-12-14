@@ -190,10 +190,72 @@ function draw() {
   status()
 }
 const blocks = i=>[['事实摘要',i.fact],['AI 点评',i.comment],...Object.entries(i.report||{})]
+const questions={变化:'与上次相比，变了什么？',传导:'影响如何传递？',机遇:'谁可能受益？',边界:'哪些仍需验证？'}
+const reader=$('article')
+function paragraphs(value) {
+  return value.split(/\r?\n+/).filter(s=>s.trim()).flatMap(line=>{
+    const parts=[]
+    while (line.length>160) {
+      const pos=line.slice(84).search(/[。！？](?![”’」』])/)
+      if (pos<0 || line.length-85-pos<30) break
+      parts.push(line.slice(0,85+pos))
+      line=line.slice(85+pos)
+    }
+    return [...parts,line]
+  }).map(s=>'<p>'+escape(s)+'</p>').join('')
+}
+function chapterPosition(section) {
+  return section.getBoundingClientRect().top-$('readerBar').getBoundingClientRect().bottom-14
+}
+function markChapter(active) {
+  for(const button of $('chapters').children) {
+    if (button.dataset.chapter===active) button.setAttribute('aria-current','location')
+    else button.removeAttribute('aria-current')
+  }
+}
+let jumped
+reader.onscroll=()=>{
+  if (!selected?.report) return
+  if (jumped && Math.abs(reader.scrollTop-jumped.top)<2) return
+  jumped=null
+  const end=reader.scrollTop>0 && reader.scrollTop+reader.clientHeight>=reader.scrollHeight-2
+  const current=[...$('detail').children].filter(s=>chapterPosition(s)<=2).at(-1)
+  markChapter(end?'refs':current?.id||'summary')
+}
+$('chapters').onclick=e=>{
+  const id=e.target.dataset.chapter
+  if (!id) return
+  const section=$(id)
+  reader.scrollTop=id==='summary'?0:reader.scrollTop+chapterPosition(section)
+  jumped={top:reader.scrollTop}
+  markChapter(id)
+  section.focus({preventScroll:true})
+}
+function reportContent(i) {
+  const entries=Object.entries(i.report)
+  const chapters=[['summary','概览'],...entries.map(([k],n)=>['part'+n,k]),['refs','来源']]
+  $('chapters').innerHTML=chapters.map(([id,label])=>`<button data-chapter="${id}">${escape(label)}</button>`).join('')
+  markChapter('summary')
+  return `<section id="summary" tabindex="-1">
+    <div class="byline">${i.major?'<span class="major">重大</span>':''}<time>${human(i.published)}</time> · 北京时间<span>原文 ${i.sources.length} 份</span></div>
+    <h2 id="headline">${i.title.split(/(?<=[，：？！])/).map(s=>`<span>${escape(s)}</span>`).join('')}</h2>
+    <div class="takeaway"><h3>${icon('spark')}AI 核心判断</h3>${paragraphs(i.comment)}</div>
+    <h3>事实摘要</h3>${paragraphs(i.fact)}
+  </section>
+  ${entries.map(([k,v],n)=>`<section class="analysis" id="part${n}" tabindex="-1">
+    <h3><span>0${n+1}  ${escape(k)}</span>${escape(questions[k]||k)}</h3>${paragraphs(v)}</section>`).join('')}
+  <section id="refs" tabindex="-1"><h3>原文与依据</h3>
+    ${i.sources.map((s,n)=>`<a href="${escape(s.url)}" target="_blank" rel="noopener noreferrer"><span>${['会议原文','对照资料'][n]||'补充资料'}</span><div>${escape(s.name)}<small>${escape(new URL(s.url).hostname)}</small></div>${icon('external')}</a>`).join('')}
+    <p>分析由 AI 生成，具体表述以原文为准。</p>
+  </section>`
+}
 function open(i) {
   selected=i
-  $('kind').textContent=i.report?'会议深读 · AI 分析报告':categories[i.category]
-  $('detail').innerHTML=`<div class="info">${tags(i)}<time>${human(i.published)}</time></div>
+  jumped=null
+  reader.classList.toggle('deep',Boolean(i.report))
+  $('chapters').hidden=!i.report
+  $('kind').innerHTML=i.report?icon('book')+'会议深读':categories[i.category]
+  $('detail').innerHTML=i.report?reportContent(i):`<div class="info">${tags(i)}<time>${human(i.published)}</time></div>
     <h2 id="headline">${escape(i.title)}</h2>
     ${blocks(i).map(([key,val])=>`<h3>${key}</h3><p>${escape(val)}</p>`).join('')}
     <h3>原文与依据</h3>${i.sources.map(s=>`<div class="ref">${source(s)}<small>${new URL(s.url).hostname}</small></div>`).join('')}`
@@ -491,6 +553,7 @@ document.addEventListener('click',e=>{
 })
 $('copyAll').onclick=()=>copy(selected)
 $('close').onclick=()=>$('article').close()
+reader.onclose=()=>{if (reader.contains($('toast'))) $('toast').hidden=true}
 $('article').onclick=e=>{if(e.target===$('article')) $('article').close()}
 document.querySelector('.meta').insertAdjacentHTML('beforeend','<i></i><span id="fresh"></span>')
 async function poll() {
