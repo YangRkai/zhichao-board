@@ -1,5 +1,8 @@
+import { defaults, topics, parseWords, matchFocus, matchRegion, validateFocus } from './focus.js'
+import { agentTask, plan } from './plan.js'
 const $ = id=>document.getElementById(id)
 const paths = {
+  settings:'M3 6h3m4 0h11M3 12h11m4 0h3M3 18h5m4 0h9M10 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0M18 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0M12 18a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
   search:'M17 17l5 5 M19 11a8 8 0 1 1-16 0 8 8 0 1 1 16 0',
   moon:'M21 13A9 9 0 0 1 11 3a9.3 9.3 0 1 0 10 10Z',
   sun:'M17 12a5 5 0 1 1-10 0 5 5 0 0 1 10 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1',
@@ -18,10 +21,10 @@ const paths = {
 const icon = name=>`<svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[name]}"/></svg>`
 document.querySelectorAll('[data-icon]').forEach(el=>el.outerHTML=icon(el.dataset.icon))
 const escape = s=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
-const categories = {会议:'重要会议',科技:'科技前沿',经济:'经济动态',周边:'广州周边'}
+const categories = {会议:'重要会议',科技:'科技前沿',经济:'经济动态',周边:'地区动态'}
 const tabs = {all:'情报总览',...categories}
 const filters = {all:'全部',major:'重大',related:'与我相关'}
-let tab = 'all', filter = 'all', limit = 20, data={items:[]}, selected, etag, offline = false
+let tab = 'all', filter = 'all', limit = 20, data={items:[],settings:defaults}, selected, etag, offline = false
 const date = d=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}).format(d)
 const short = x=>x.slice(5,10).replace('-','/')+(x.length>10?' '+x.slice(11,16):'')
 const human = x=>x.slice(0,10)+(x.length>10?' '+x.slice(11,16):'')
@@ -31,12 +34,17 @@ function theme(dark) {
   $('theme').setAttribute('aria-label',dark?'切换浅色模式':'切换深色模式')
 }
 theme(localStorage.theme==='dark')
-$('theme').onclick=()=>{localStorage.theme=localStorage.theme==='dark'?'light':'dark'; theme(localStorage.theme==='dark')}
+$('theme').onclick=()=>{
+  const dark=localStorage.theme!=='dark'
+  if (dark) localStorage.theme='dark'
+  else localStorage.removeItem('theme')
+  theme(dark)
+}
 
 function controls(id,options,active,key) {
   $(id).innerHTML=Object.entries(options).map(([k,v])=>`<button data-${key}="${k}" aria-pressed="${active===k}">${v}</button>`).join('')
 }
-function choose(k,mode='all') {
+function choose(k,mode=data.settings.home) {
   tab=k
   filter=mode
   limit=20
@@ -47,10 +55,10 @@ function choose(k,mode='all') {
 $('nav').onclick=e=>{if(e.target.dataset.tab) choose(e.target.dataset.tab)}
 $('modes').onclick=e=>{if(e.target.dataset.filter) {filter=e.target.dataset.filter;limit=20;draw()}}
 $('search').oninput=()=>{limit=20;list()}
-$('allReports').onclick=()=>choose('会议')
+$('allReports').onclick=()=>choose('会议','all')
 $('more').onclick=()=>{limit+=20;list()}
 document.addEventListener('keydown',e=>{
-  if (e.key==='/' && !$('article').open && document.activeElement!==$('search')) {
+  if (e.key==='/' && !document.querySelector('dialog[open]') && document.activeElement!==$('search')) {
     e.preventDefault()
     $('search').focus()
   }
@@ -59,7 +67,11 @@ const source = s=>`<a href="${escape(s.url)}" target="_blank" rel="noopener nore
 const tags = i=>`<span class="tag" data-cat="${i.category}">${i.category}</span>${i.major?'<span class="major">重大</span>':''}`
 function list() {
   const q=$('search').value.trim().toLowerCase()
-  const shown=data.items.filter(i=>(tab==='all'||tab===i.category) && (filter==='all'||i[filter]) &&
+  const first=Boolean(data.revision && !data.items.length && !q && tab==='all' && !data.scan)
+  $('welcome').hidden=!first
+  $('stream').hidden=first
+  const shown=data.items.filter(i=>(q||i.category!=='周边'||matchRegion(i,data.settings)) &&
+    (tab==='all'||tab===i.category) && (filter==='all'||(filter==='related'?matchFocus(i,data.settings):i.major)) &&
     (!q||[i.title,i.fact,i.comment,...Object.values(i.report||{}),...i.sources.map(s=>s.name)].join(' ').toLowerCase().includes(q)))
   $('items').innerHTML=shown.slice(0,limit).map(i=>{
     const n=data.items.indexOf(i)
@@ -69,8 +81,14 @@ function list() {
       <button class="headline" data-read="${n}">${escape(i.title)}</button>
       <p class="comment"><b>${icon('spark')}AI 点评</b>${escape(i.comment)}</p>
     </article>`
-  }).join('') || `<p class="empty">${data.items.length?'没有符合条件的情报。':offline?'无法连接本地服务。':'等待首次采集。'}</p>`
+  }).join('') || `<p class="empty">${data.items.length?'没有符合条件的情报。':offline?'无法连接本地服务。':data.scan?.status==='failed'?'采集失败，请检查采集终端。':data.scan?'扫描已完成，暂无符合条件的新情报。':'等待首次采集。'}</p>`
   $('more').hidden=shown.length<=limit
+  const {regions,topics,keywords}=data.settings
+  if (!offline && !q && !shown.length && !regions.length) {
+    if (tab==='周边') $('items').innerHTML='<p class="empty">尚未选择地区。<button class="setup">设置关注地区</button></p>'
+    else if (filter==='related' && !topics.length && !keywords.length)
+      $('items').innerHTML='<p class="empty">尚未设置关注点。<button class="setup">选择主题、地区或关键词</button></p>'
+  }
 }
 function reports() {
   const all=data.items.filter(i=>i.report)
@@ -82,7 +100,7 @@ function reports() {
 }
 function stats() {
   const start=date(Date.now()-6*86400000).slice(0,10)
-  const week=data.items.filter(i=>i.published>=start)
+  const week=data.items.filter(i=>i.published>=start && (i.category!=='周边'||matchRegion(i,data.settings)))
   let pos=0, ring='', keys=''
   for (const [k,v] of Object.entries(categories)) {
     const count=week.filter(i=>i.category===k).length
@@ -105,8 +123,17 @@ function status() {
     <p>采集方式 <span>${escape(scan.provider)}</span></p>
     <p>本轮结果 <span>${scan.status==='failed'?'失败，保留旧数据':(scan.status==='partial'?'部分覆盖 · ':'')+scan.count+' 条变动'}</span></p>
     ${lastSuccess&&scan.status==='failed'?`<p>上次成功 <span>${date(new Date(lastSuccess))}</span></p>`:''}`:'<p>尚无扫描记录</p>'
+  if (!data.items.length && scan) $('health').insertAdjacentHTML('beforeend',
+    scan.status==='failed'?'<p>请查看采集终端的错误提示。</p>':'<p>已完成扫描，暂无符合条件的新情报。</p>')
 }
 function draw() {
+  document.body.classList.toggle('newBoard',!data.items.length)
+  const regions=data.settings.regions
+  $('regionLabel').textContent=regions.length>1?regions.length+' 个地区':regions[0]||'设置地区'
+  $('location').title=regions.join('、')||'设置关注地区'
+  $('location').disabled=!data.revision
+  document.body.classList.toggle('compact',data.settings.compact)
+  document.body.classList.toggle('noAI',!data.settings.showAI)
   $('title').textContent=tabs[tab]
   controls('nav',tabs,tab,'tab')
   controls('modes',filters,filter,'filter')
@@ -126,18 +153,116 @@ function open(i) {
   $('article').showModal()
   $('article').scrollTop=0
 }
+const prefs=$('preferences')
+let editRevision
+const topicButtons=Object.keys(topics).map(name=>{
+  const button=document.createElement('button')
+  button.type='button'
+  button.textContent=name
+  button.onclick=()=>{
+    button.ariaPressed=String(button.ariaPressed!=='true')
+    preview()
+  }
+  $('topics').append(button)
+  return button
+})
+function populate(settings) {
+  for (const b of topicButtons) b.ariaPressed=String(settings.topics.includes(b.textContent))
+  $('regions').value=settings.regions.join('、')
+  $('words').value=settings.keywords.join('、')
+  $('home').value=settings.home
+  for (const key of ['scope','hours','limit']) $(key).value=settings[key]
+  for (const key of ['online','compact','showAI']) $(key).checked=settings[key]
+  preview()
+}
+function draft() {
+  return validateFocus({
+    scope:$('scope').value,hours:$('hours').valueAsNumber,limit:$('limit').valueAsNumber,
+    regions:parseWords($('regions').value),
+    topics:topicButtons.filter(b=>b.ariaPressed==='true').map(b=>b.textContent),
+    keywords:parseWords($('words').value),online:$('online').checked,
+    home:$('home').value,compact:$('compact').checked,showAI:$('showAI').checked
+  })
+}
+function preview() {
+  $('prefError').textContent=''
+  try {
+    const settings=draft()
+    $('planText').textContent=plan(settings)
+    const count=data.items.filter(i=>matchFocus(i,settings)).length
+    $('hits').textContent=settings.regions.length||settings.topics.length||settings.keywords.length?'当前匹配 '+count+' 条':'未设置关注点'
+  } catch (error) {
+    $('prefError').textContent=error.message
+    $('planText').textContent='请先修正设置'
+    $('hits').textContent=''
+  }
+}
+function showPage(monitor) {
+  $('personal').hidden=monitor
+  $('monitor').hidden=!monitor
+  $('monitorTab').ariaPressed=String(monitor)
+  $('personalTab').ariaPressed=String(!monitor)
+  prefs.scrollTop=0
+}
+$('personalTab').onclick=()=>showPage(false)
+$('monitorTab').onclick=()=>showPage(true)
+function openSettings(monitor=false) {
+  editRevision=data.revision
+  populate(data.settings)
+  showPage(monitor)
+  prefs.showModal()
+  prefs.scrollTop=0
+}
+$('settings').onclick=$('configure').onclick=()=>openSettings()
+$('planLink').onclick=()=>openSettings(true)
+$('startApi').onclick=()=>{
+  openSettings(true)
+  $('apiGuide').open=true
+  $('apiGuide').scrollIntoView({block:'center'})
+}
+$('copyAgent').onclick=$('startAgent').onclick=async()=>{
+  try {await navigator.clipboard.writeText(agentTask);notify('已复制可复用的 Agent 指令')}
+  catch {window.prompt('请手动复制 Agent 指令',agentTask)}
+}
+$('dismiss').onclick=()=>prefs.close()
+$('location').onclick=()=>{ $('settings').click(); $('regions').focus() }
+$('items').addEventListener('click',e=>{
+  if (e.target.matches('.setup')) $(tab==='周边'?'location':'settings').click()
+})
+$('reset').onclick=()=>populate(defaults)
+$('prefForm').oninput=preview
+$('prefForm').noValidate=true
+$('prefForm').onsubmit=async e=>{
+  e.preventDefault()
+  $('save').disabled=true
+  try {
+    const settings=draft()
+    const res=await fetch('/api/focus',{method:'PUT',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({settings,revision:editRevision}),signal:AbortSignal.timeout(6000)})
+    if (!res.ok) throw Error(res.status===409?'设置已被更新，请刷新页面后重试':'无法保存，请检查本地服务')
+    Object.assign(data,await res.json())
+    prefs.close()
+    choose(tab)
+    notify('已保存设置')
+  } catch (error) {
+    $('prefError').textContent=error.name==='Error'?error.message:'无法保存，请检查本地服务'
+  } finally { $('save').disabled=false }
+}
 let timeout
-async function copy(i) {
-  const body=[i.title,human(i.published)+' 北京时间',...blocks(i).map(([k,v])=>k+'\n'+v),
-    ...i.sources.map(s=>s.name+' '+s.url)].join('\n\n')
+function notify(message) {
   const el=$('toast')
-  const container=$('article').open?$('article'):document.body
+  const container=document.querySelector('dialog[open]')||document.body
   container.append(el)
-  try {await navigator.clipboard.writeText(body);el.textContent='已复制全文和来源'}
-  catch {el.textContent='剪贴板不可用，请选择正文复制'}
+  el.textContent=message
   el.hidden=false
   clearTimeout(timeout)
   timeout=setTimeout(()=>{el.hidden=true},2000)
+}
+async function copy(i) {
+  const body=[i.title,human(i.published)+' 北京时间',...blocks(i).map(([k,v])=>k+'\n'+v),
+    ...i.sources.map(s=>s.name+' '+s.url)].join('\n\n')
+  try {await navigator.clipboard.writeText(body);notify('已复制全文和来源')}
+  catch {notify('剪贴板不可用，请选择正文复制')}
 }
 document.addEventListener('click',e=>{
   const button=e.target.closest('button')
@@ -155,7 +280,10 @@ async function poll() {
     const response=await fetch('/api/board',{headers:etag?{'If-None-Match':etag}:{},signal:AbortSignal.timeout(8000)})
     if (response.status!==304) {
       if (!response.ok) throw Error()
-      data=await response.json()
+      const next=await response.json()
+      if (data.revision!==next.revision) filter=next.settings.home
+      data=next
+      $('settings').disabled=!data.revision
       etag=response.headers.get('etag')
       draw()
     }

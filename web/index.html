@@ -6,7 +6,7 @@
 <meta name="page-type" content="software">
 <meta name="site-kind" content="software">
 <meta name="theme-color" content="#f5f8fc">
-<meta name="description" content="知潮，聚合重要会议、科技、经济和广州周边的公开信息与 AI 点评。">
+<meta name="description" content="知潮，聚合重要会议、科技、经济和自选地区的公开信息与 AI 点评。">
 <title>知潮 · 情报看板</title>
 <link rel="icon" href="/icon.svg">
 <link rel="stylesheet" href="/style.css">
@@ -20,19 +20,34 @@
 <div class="tools">
 <label class="search"><span data-icon="search"></span><input aria-label="搜索情报和来源" type="search" placeholder="搜索情报" id="search"><kbd>/</kbd></label>
 <button id="theme" class="icon" aria-label="切换深色模式"></button>
+<button id="settings" class="icon" title="个性化设置" aria-label="个性化设置" aria-haspopup="dialog" disabled><span data-icon="settings"></span></button>
 </div>
 </div></header>
 <main>
 <div class="sky"><div class="wrap mast">
 <h1 id="title">情报总览</h1>
-<div class="meta"><span data-icon="calendar"></span><span id="date"></span><i></i><span data-icon="pin"></span>广州</div>
+<div class="meta"><span data-icon="calendar"></span><span id="date"></span><i></i><button id="location" aria-haspopup="dialog" disabled><span data-icon="pin"></span><span id="regionLabel">设置地区</span></button></div>
 </div></div>
 <div class="wrap layout">
 <section id="feed" class="panel" tabindex="-1">
+<div id="welcome" hidden>
+<h2><span data-icon="pulse"></span>开始第一次采集</h2>
+<p>知潮在本机展示情报。选择关注点后，把采集指令交给能联网、能运行本地命令的 Agent。</p>
+<ol>
+<li><strong>选择关注点</strong><p>可以直接使用综合监测，也可以设置主题、地区和关键词。</p>
+<button class="setup" id="configure">打开个性化设置</button></li>
+<li><strong>在项目目录运行一次</strong><p>用 Agent 打开包含 ingest.mjs 的文件夹，粘贴下方指令。首次入库后页面会自动刷新。</p>
+<button class="primary" id="startAgent"><span data-icon="copy"></span>复制 Agent 指令</button></li>
+<li><strong>按需开启定时采集</strong><p>让 Agent 按你选择的频率重复同一条指令。以后改设置，下一轮自动生效。</p></li>
+</ol>
+<button class="setup" id="startApi">改用带搜索功能的模型 API <span data-icon="right"></span></button>
+</div>
+<div id="stream">
 <div class="row heading"><h2><span data-icon="pulse"></span>最新动态</h2>
 <div id="modes" class="segments" aria-label="筛选动态"></div></div>
 <div id="items"></div>
 <button id="more" hidden>加载更多</button>
+</div>
 </section>
 <aside>
 <section class="panel" id="reports">
@@ -44,7 +59,7 @@
 <div id="stats"></div>
 </section>
 <section class="panel health">
-<h2><span data-icon="radio"></span>采集状态</h2><div id="health"></div>
+<div class="row"><h2><span data-icon="radio"></span>采集状态</h2><button class="setup" id="planLink">采集设置</button></div><div id="health"></div>
 </section>
 </aside>
 </div>
@@ -54,6 +69,61 @@
 <div class="row dialogbar"><strong id="kind"></strong>
 <div><button id="copyAll" class="link"><span data-icon="copy"></span>复制全文</button><button class="icon" id="close" aria-label="关闭"><span data-icon="close"></span></button></div></div>
 <div id="detail"></div>
+</dialog>
+<dialog id="preferences" aria-labelledby="prefTitle">
+<form id="prefForm">
+<div class="row dialogbar"><h2 id="prefTitle"><span data-icon="settings"></span>个性化设置</h2>
+<button type="button" class="icon" id="dismiss" aria-label="取消并关闭设置"><span data-icon="close"></span></button></div>
+<div class="prefBody">
+<div class="segments" id="prefPages" aria-label="设置分类">
+<button type="button" id="personalTab" aria-pressed="true">关注与阅读</button>
+<button type="button" id="monitorTab" aria-pressed="false">自动采集</button>
+</div>
+<div id="personal">
+<div class="row"><strong id="topicTitle">推荐主题</strong><small id="hits" aria-live="polite"></small></div>
+<p>可多选，也可不选。在「自动采集」中调整监测范围。</p>
+<div id="topics" role="group" aria-labelledby="topicTitle"></div>
+<label for="regions">关注地区 <small>选填</small></label>
+<input id="regions" type="text" placeholder="输入省、市、区县或区域名称，用逗号分隔" autocomplete="off" maxlength="128" aria-describedby="regionHelp">
+<p id="regionHelp">最多 5 个公开地名，用于联网采集。留空不订阅地方动态。</p>
+<label for="words">自定义关键词</label>
+<textarea id="words" rows="2" maxlength="640" placeholder="例如 低空经济、跨境电商" aria-describedby="wordHelp"></textarea>
+<p id="wordHelp">用逗号或换行分隔，最多 20 个。主题、地区和关键词共同决定「与我相关」的内容。</p>
+<label class="toggle"><span>关键词也用于联网采集</span><input type="checkbox" id="online" role="switch" aria-describedby="privacy"></label>
+<p id="privacy">默认仅在本机匹配。开启后，Agent 和所用模型可将关键词用于联网检索，请只填公开信息。</p>
+<div class="row view"><label for="home">默认筛选</label>
+<select id="home"><option value="all">全部</option><option value="major">重大</option><option value="related">与我相关</option></select></div>
+<label class="toggle">紧凑列表<input type="checkbox" id="compact" role="switch"></label>
+<label class="toggle">列表显示 AI 点评<input type="checkbox" id="showAI" role="switch"></label>
+</div>
+<div id="monitor" hidden>
+<div class="row"><label for="scope">监测范围</label>
+<select id="scope"><option value="full">综合监测</option><option value="focused">仅关注点</option></select></div>
+<p>综合监测覆盖重大会议、科技和经济。仅关注点模式只查你选定的内容，请在「关注与阅读」里选择要保留的主题。</p>
+<div class="numbers">
+<label>回看时长（小时）<input id="hours" type="number" min="1" max="168" required></label>
+<label>每轮上限（条）<input id="limit" type="number" min="1" max="30" required></label>
+</div>
+<p>回看时长决定检索范围。运行频率由 Agent 的定时任务控制。</p>
+<details open><summary>采集预览</summary><p id="planText"></p></details>
+<strong>使用联网 Agent</strong>
+<p>保存设置后，在知潮项目目录向 Agent 粘贴一次指令。定时运行时复用它，指令不包含个人设置。</p>
+<button type="button" class="setup" id="copyAgent"><span data-icon="copy"></span>复制 Agent 指令</button>
+<details id="apiGuide"><summary>使用模型 API</summary>
+<p>先在终端环境中配置 BOARD_MODEL 和对应密钥，再从项目目录运行一条命令。每次调用会产生供应商费用。</p>
+<pre>OPENAI_API_KEY
+node ingest.mjs scan openai
+
+ANTHROPIC_API_KEY
+node ingest.mjs scan anthropic
+
+XAI_API_KEY
+node ingest.mjs scan xai</pre></details>
+</div>
+<p id="prefError" role="alert"></p>
+</div>
+<div class="row actions"><button type="button" id="reset">恢复默认</button><button type="submit" id="save">保存设置</button></div>
+</form>
 </dialog>
 <div id="toast" role="status"></div>
 </body></html>
