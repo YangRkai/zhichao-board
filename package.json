@@ -1,0 +1,13 @@
+{
+  "name": "zhichao-board",
+  "version": "1.0.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "engines": {"node": ">=24.9"},
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "scan": "node ingest.mjs scan"
+  }
+}

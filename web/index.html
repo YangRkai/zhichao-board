@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-CN" data-type="software">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="page-type" content="software">
+<meta name="site-kind" content="software">
+<meta name="theme-color" content="#f5f8fc">
+<meta name="description" content="知潮，聚合重要会议、科技、经济和广州周边的公开信息与 AI 点评。">
+<title>知潮 · 情报看板</title>
+<link rel="icon" href="/icon.svg">
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/app.js"></script>
+</head>
+<body>
+<a href="#feed" class="skip">跳到情报列表</a>
+<header><div class="wrap bar">
+<a class="brand" href="/"><img src="/icon.svg" alt="" width="34" height="34">知潮</a>
+<nav aria-label="信息分类" id="nav"></nav>
+<div class="tools">
+<label class="search"><span data-icon="search"></span><input aria-label="搜索情报和来源" type="search" placeholder="搜索情报" id="search"><kbd>/</kbd></label>
+<button id="theme" class="icon" aria-label="切换深色模式"></button>
+</div>
+</div></header>
+<main>
+<div class="sky"><div class="wrap mast">
+<h1 id="title">情报总览</h1>
+<div class="meta"><span data-icon="calendar"></span><span id="date"></span><i></i><span data-icon="pin"></span>广州</div>
+</div></div>
+<div class="wrap layout">
+<section id="feed" class="panel" tabindex="-1">
+<div class="row heading"><h2><span data-icon="pulse"></span>最新动态</h2>
+<div id="modes" class="segments" aria-label="筛选动态"></div></div>
+<div id="items"></div>
+<button id="more" hidden>加载更多</button>
+</section>
+<aside>
+<section class="panel" id="reports">
+<div class="row heading"><h2><span data-icon="book"></span>会议深读</h2><button class="link" id="allReports">全部报告<span data-icon="right"></span></button></div>
+<div id="feature"></div>
+</section>
+<section class="panel stats">
+<div class="row"><h2><span data-icon="chart"></span>情报分布</h2><small>近 7 天</small></div>
+<div id="stats"></div>
+</section>
+<section class="panel health">
+<h2><span data-icon="radio"></span>采集状态</h2><div id="health"></div>
+</section>
+</aside>
+</div>
+</main>
+<footer class="wrap">原文时间均按北京时间展示 · AI 点评仅供参考</footer>
+<dialog id="article" aria-labelledby="headline">
+<div class="row dialogbar"><strong id="kind"></strong>
+<div><button id="copyAll" class="link"><span data-icon="copy"></span>复制全文</button><button class="icon" id="close" aria-label="关闭"><span data-icon="close"></span></button></div></div>
+<div id="detail"></div>
+</dialog>
+<div id="toast" role="status"></div>
+</body></html>
