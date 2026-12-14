@@ -11,6 +11,7 @@ import { modelStatus,saveModel } from './models.mjs'
 const assets = new Map(Object.entries({
   '/focus.js':['focus.js','text/javascript'],
   '/plan.js':['plan.js','text/javascript'],
+  '/providers.js':['providers.js','text/javascript'],
   '/':['index.html','text/html'], '/app.js':['app.js','text/javascript'], '/style.css':['style.css','text/css'],
   '/river.svg':['river.svg','image/svg+xml'], '/hall.svg':['hall.svg','image/svg+xml'], '/icon.svg':['icon.svg','image/svg+xml']
 }).map(([path,[name,type]])=>[path,[readFileSync(new URL('./web/'+name,import.meta.url)),type]]))

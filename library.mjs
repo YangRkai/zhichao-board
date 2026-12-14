@@ -3,7 +3,7 @@ import { mkdirSync,writeFileSync,readFileSync,renameSync,rmSync } from 'node:fs'
 import { dirname,join } from 'node:path'
 import { data } from './store.mjs'
 import { temporaryTopic } from './web/plan.js'
-import { searchable, inProject, excluded, matchFocus } from './web/focus.js'
+import { searchable, inProject, excluded, matchFocus, inColumn } from './web/focus.js'
 
 function publish(file,content) {
   const temp=file+'.'+randomUUID()+'.tmp'
@@ -34,15 +34,16 @@ export function searchLibrary(db,settings,params) {
   const project=settings.projects.find(p=>p.name===topic)
   const category=params.get('category'),mode=params.get('mode')
   const offset=Number(params.get('offset')||0)
+  const all=params.get('all')==='1'
   if (q.length>240 || (topic && !project) || !Number.isSafeInteger(offset) || offset<0) throw Error('无效的本地检索条件')
   const items=[]
   let total=0
   for (const row of db.prepare('SELECT body FROM events ORDER BY published DESC,url').iterate()) {
     const item=JSON.parse(row.body)
-    if ((category && category!=='all' && item.category!==category) ||
+    if ((category && category!=='all' && !inColumn(item,settings,category)) ||
       (mode==='major' && !item.major) || (mode==='related' && !matchFocus(item,settings)) ||
       (project && !inProject(item,project)) || (q && !searchable(item).includes(q)) || excluded(item,settings)) continue
-    if (total++>=offset && items.length<20) items.push(item)
+    if (total++>=offset && (all || items.length<20)) items.push(item)
   }
   return {items,total}
 }
@@ -54,7 +55,8 @@ function taskScope(settings,project) {
   const scope=project?{...settings,scope:'focused',topics:[],keywords:[],online:false,
     projects:[project],fillTopic:project.name}:settings
   const {regions,sites,sitesOnly,exclude}=settings
-  const key=hash([scope.fillTopic,scope.scope,scope.projects,scope.topics,scope.online?scope.keywords:[],regions,sites,sitesOnly,exclude])
+  const disabled=project||scope.scope==='focused'?[]:(settings.levels||[]).filter(([,n])=>!n).map(([key])=>key)
+  const key=hash([scope.fillTopic,scope.scope,scope.projects,scope.topics,scope.online?scope.keywords:[],regions,sites,sitesOnly,exclude,...disabled])
   return {key,scope}
 }
 

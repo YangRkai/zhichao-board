@@ -48,7 +48,12 @@
 <div id="modes" class="segments" aria-label="筛选动态"></div></div>
 <div class="row" id="libBar">
 <button id="browse" class="setup" aria-pressed="false">浏览本地库</button>
+<select id="starFilter" aria-label="星标权重筛选">
+<option value="0">☆ 星标筛选</option><option value="1">全部星标</option>
+<option value="2">★ 二星及以上</option><option value="3">★ 仅三星</option>
+</select>
 <select id="projectFilter" aria-label="本地专题筛选" hidden></select>
+<button id="download" class="link" title="导出本地库中符合当前栏目、筛选和搜索的全部资料">导出 JSONL</button>
 <button id="fillLink" class="link">填充模式<span data-icon="right"></span></button></div>
 <div id="items"></div>
 <button id="more" hidden>加载更多</button>
@@ -62,6 +67,7 @@
 <section class="panel stats">
 <div class="row"><h2><span data-icon="chart"></span>情报分布</h2><small>近 7 天</small></div>
 <div id="stats"></div>
+<small>中心为去重条数，同一条可归入多个栏目。</small>
 </section>
 <section class="panel health">
 <div class="row"><h2><span data-icon="radio"></span>采集状态</h2><button class="setup" id="planLink">采集设置</button></div><div id="health"></div>
@@ -73,7 +79,7 @@
 <dialog id="article" aria-labelledby="headline">
 <div id="readerBar">
 <div class="row dialogbar"><strong id="kind"></strong>
-<div><button id="copyAll" class="link"><span data-icon="copy"></span>复制全文</button><button class="icon" id="close" aria-label="关闭"><span data-icon="close"></span></button></div></div>
+<div><span class="starSlot"><button id="rateArticle" class="star"></button></span><button id="copyAll" class="link"><span data-icon="copy"></span>复制全文</button><button class="icon" id="close" aria-label="关闭"><span data-icon="close"></span></button></div></div>
 <div id="chapters" role="navigation" aria-label="报告章节" hidden></div>
 </div>
 <div id="detail"></div>
@@ -92,7 +98,7 @@
 <div class="prefBody" id="prefBody">
 <div id="personal">
 <div class="row"><strong id="topicTitle">推荐主题</strong><small id="hits" aria-live="polite"></small></div>
-<p>可多选。也可以在「专题」中定义自己的研究方向。</p>
+<p>可多选。自定义方向请用「专题」，检索强度在「采集」调整。</p>
 <div id="topics" role="group" aria-labelledby="topicTitle"></div>
 <label for="regions">关注地区 <small>选填</small></label>
 <input id="regions" type="text" placeholder="输入省、市、区县或区域名称，用逗号分隔" autocomplete="off" maxlength="128" aria-describedby="regionHelp">
@@ -124,36 +130,58 @@
 <div id="monitor" hidden>
 <div class="row"><label for="scope">监测范围</label>
 <select id="scope"><option value="full">综合监测</option><option value="focused">仅关注点</option></select></div>
-<p>综合监测覆盖重大会议、科技和经济。仅关注点模式只查所选范围，需跟踪会议时请勾选「重大会议」。</p>
+<p id="scopeHint"></p>
+<div class="row intensityHead"><strong>检索强度</strong><small id="scanBudget" aria-live="polite"></small></div>
+<div id="levels"></div>
+<button type="button" class="setup" id="editFocus">＋ 调整关注点</button>
 <div class="numbers">
 <label>回看时长（小时）<input id="hours" type="number" min="1" max="168" required></label>
 <label>每轮上限（条）<input id="limit" type="number" min="1" max="30" required></label>
 </div>
-<p>回看时长决定检索范围。运行频率由 Agent 的定时任务控制。</p>
+<p>重点优先检索。次数越多，用量越高。上限只限制收录条数。</p>
+<details id="sourceOptions"><summary>来源网站</summary>
 <label for="sites">自选来源网站</label>
 <textarea id="sites" rows="2" placeholder="输入信任的机构域名，用逗号分隔"></textarea>
 <p>优先查询这些公开域名和子域，并扩展内置来源名单。仅填写可信官网，最多 15 个。</p>
 <label class="toggle">主来源仅限自选网站<input type="checkbox" id="sitesOnly" role="switch"></label>
 <p>重大会议仍须有官方通稿。限定网站时请包含相应的官方来源。</p>
-<details open><summary>采集预览</summary><p id="planText"></p></details>
-<strong>使用联网 Agent</strong>
-<p>在项目目录向 Agent 粘贴一次指令。定时运行时复用它，设置每轮读取。</p>
+</details>
+<details><summary>查看本轮检索计划</summary><p id="planText"></p></details>
+<p>保存后下一轮生效。定时频率由 Agent 控制，指令可重复使用。</p>
 <button type="button" class="setup" id="copyAgent"><span data-icon="copy"></span>复制 Agent 指令</button>
 <button type="button" class="setup" id="apiGuide">配置模型与 API <span data-icon="right"></span></button>
 </div>
 <div id="models" hidden>
-<div class="row"><label for="apiProvider">模型供应商</label><small id="apiStatus" role="status"></small></div>
-<select id="apiProvider"><option value="openai">OpenAI</option><option value="anthropic">Anthropic</option><option value="xai">xAI</option></select>
+<fieldset id="apiFields" disabled>
+<div class="row"><label for="apiProvider">接入配置</label><button type="button" class="setup" id="addRelay">＋ 自定义中转</button></div>
+<select id="apiProvider"></select>
+<div id="relayFields" hidden>
+<label for="relayName">中转名称</label>
+<input id="relayName" maxlength="36" autocomplete="off" placeholder="例如 工作中转、个人网关">
+<div class="routePair">
+<label>接口协议<select id="apiFormat"></select></label>
+<label>认证方式<select id="apiAuth">
+<option value="bearer">Bearer Token</option><option>x-api-key</option><option>x-goog-api-key</option><option>api-key</option>
+</select></label>
+</div>
+<div class="row"><label for="apiBase">请求地址</label><label class="fullLabel"><input type="checkbox" id="fullUrl">完整接口地址</label></div>
+<input id="apiBase" type="url" maxlength="512" spellcheck="false" autocapitalize="none" autocomplete="off" placeholder="https://relay.example.com/v1">
+<p id="relayHint">仅使用可信中转。执行命令时，该站会收到此密钥和公开检索要求。请使用专用密钥。</p>
+</div>
+<div id="routeInfo"><strong id="routeProtocol"></strong><code id="routeUrl"></code></div>
 <label for="modelId">模型 ID</label>
-<input id="modelId" maxlength="160" autocomplete="off" spellcheck="false" autocapitalize="none" placeholder="填写支持联网搜索的模型 ID">
-<label for="apiKey">API Key</label>
+<input id="modelId" list="modelHints" maxlength="160" autocomplete="off" spellcheck="false" autocapitalize="none" placeholder="填写支持联网搜索的模型 ID">
+<datalist id="modelHints"></datalist>
+<div class="row"><label for="apiKey">API Key</label><small id="apiStatus" role="status"></small></div>
 <input id="apiKey" type="password" autocomplete="new-password" spellcheck="false" maxlength="4096" aria-describedby="keyHint">
 <p id="keyHint"></p>
-<div class="notice"><strong>仅保存在本机</strong>
-<p>密钥保存在项目外的用户配置目录，Windows 下由当前账户加密保护。Agent 采集与填充不读取密钥。保存不会联网验证或扣费。</p></div>
-<strong>使用已保存的模型</strong>
-<p>在「填充模式」选同一供应商，或在项目目录执行下方命令采集一轮。调用可能产生费用。</p>
+</fieldset>
+<div id="scanBox">
 <div class="row scanLine"><code id="scanText"></code><button id="copyScan" type="button" class="setup">复制命令</button></div>
+<p>在项目目录执行命令采集一轮，或在填充模式选用此配置。调用可能收费，缺少联网来源时停止。</p>
+</div>
+<details><summary>密钥保存在本机，保存时不联网</summary>
+<p>密钥保存在项目外的用户配置目录，Windows 下由当前账户加密保护。Agent 采集与填充不读取密钥。页面配置优先于环境变量。</p></details>
 </div>
 </div>
 <p id="prefError" role="alert"></p>
@@ -178,7 +206,7 @@
 <label>每轮覆盖<select id="fillDays"><option value="7">7 天</option><option value="30">30 天</option><option value="90">90 天</option></select></label>
 <label>最多轮数<input id="fillRounds" type="number" min="1" max="30" value="1" required></label>
 <label>每轮上限（条）<input id="fillLimit" type="number" min="1" max="30" required></label>
-<label id="providerLabel" hidden>搜索 API<select id="provider"><option value="openai">OpenAI</option><option value="anthropic">Anthropic</option><option value="xai">xAI</option></select></label>
+<label id="providerLabel" hidden>搜索 API<select id="provider"></select></label>
 </div>
 <div id="apiBudget" hidden>
 <button type="button" id="fillApiSettings" class="setup">填写模型与 API 密钥 <span data-icon="right"></span></button>

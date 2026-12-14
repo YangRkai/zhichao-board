@@ -13,7 +13,37 @@ export const topics = {
   '产业政策':['产业政策','产业规划','产业扶持','产业升级','产业转型']
 }
 export const defaults = {regions:[],topics:[],keywords:[],online:false,home:'all',compact:false,showAI:true,
-  scope:'full',hours:24,limit:6,projects:[],lens:'',exclude:[],sites:[],sitesOnly:false}
+  scope:'full',hours:24,limit:15,levels:[],projects:[],lens:'',exclude:[],sites:[],sitesOnly:false}
+
+export const fields = {
+  '会议与政策':'新华社通稿、共产党员网、中央和部委官网，核对党代会、中央全会、政治局会议和重要工作会议',
+  'AI 与产品':'模型厂商公告、开发者更新日志、产品版本与价格变更',
+  '芯片与硬件':'半导体与算力、具身智能与 robotics、终端与通信设备',
+  '科研进展':'高校与研究所成果、国际科研机构、期刊原始论文与验证数据',
+  '宏观与金融':'统计发布、央行与金融监管、财政税收政策',
+  '产业与外贸':'产业与市场监管、海关与贸易协定、企业与交易所公告'
+}
+
+// 按名称而非列表位置保存强度，增删或调整关注点顺序不会串用配置。
+export function searchRows(settings) {
+  const {scope,topics,regions,projects,keywords,online,sites,sitesOnly,levels=[]}=settings
+  const saved=new Map(levels)
+  const rows=[]
+  function add(type,name,hint='') {
+    const key=type+'/'+name
+    const base=type==='领域'
+    const level=saved.get(key)??2
+    const target=(base?[0,1,3,5]:[0,1,2,4])[level]
+    rows.push({type,name,key,hint,base,level,target})
+  }
+  if (scope==='full') for (const [name,hint] of Object.entries(fields)) add('领域',name,hint)
+  for (const t of topics) add('主题',t,t==='重大会议'?fields['会议与政策']:'')
+  for (const p of projects) add('专题',p.name,p.terms.join('、'))
+  for (const r of regions) add('地区',r)
+  if (online) for (const k of keywords) add('关键词',k)
+  if (sitesOnly && scope==='focused' && !rows.length) for (const site of sites) add('网站',site)
+  return rows
+}
 
 export function parseWords(input) {
   return [...new Set(input.normalize('NFKC').split(/[,，、;；\n]/).map(s=>s.trim()).filter(Boolean))]
@@ -65,9 +95,18 @@ export function validateFocus(value) {
     throw Error('最多 15 个来源，限定主来源时至少填写一个域名')
   if (scope==='focused' && !regions.length && !chosen.length && !(online && keywords.length) && !projects.length && !sitesOnly)
     throw Error('仅关注模式需要主题、专题、地区、联网关键词或限定主来源')
-  return {regions:[...new Set(regions)],topics:[...new Set(chosen)],keywords:[...new Set(keywords)],online:online&&keywords.length>0,home,compact,showAI,scope,hours,limit,
+  const settings={regions:[...new Set(regions)],topics:[...new Set(chosen)],keywords:[...new Set(keywords)],online:online&&keywords.length>0,home,compact,showAI,scope,hours,limit,
     projects:projects.map(p=>({name:p.name,terms:[...new Set(p.terms)]})),lens:lens.trim(),exclude:[...new Set(exclude)],
     sites:[...new Set(sites.map(siteName))],sitesOnly}
+  const levels=value.levels??[]
+  if (!Array.isArray(levels) || levels.length>80 || !levels.every(pair=>Array.isArray(pair) && pair.length===2 &&
+    typeof pair[0]==='string' && [0,1,2,3].includes(pair[1]) && (pair[1]!==0 || pair[0].startsWith('领域/'))))
+    throw Error('检索强度无效')
+  const rows=searchRows({...settings,levels})
+  if (!rows.some(r=>r.target)) throw Error('请至少开启一个领域或添加联网关注点')
+  if (scope==='focused') rows.push(...searchRows({...settings,scope:'full',levels}).filter(r=>r.base))
+  settings.levels=rows.filter(r=>r.level!==2).map(r=>[r.key,r.level])
+  return settings
 }
 
 export function searchable(item) {
@@ -93,12 +132,34 @@ export function matchRegion(item,focus) {
   return focus.regions.find(region=>text.includes(region.toLowerCase())) || ''
 }
 
+export const columns = {会议:'重要会议',科技:'科技前沿',经济:'经济动态',周边:'地区动态'}
+
+// 旧记录没有多栏目标注，仅读标题和事实，避免 AI 点评或来源网址引入无关标签。
+export function itemColumns(item,focus) {
+  const region=matchRegion(item,focus)
+  const tags=new Set([item.category,...(item.categories||[])])
+  if (!item.categories) {
+    const text=[item.title,item.fact].join(' ').normalize('NFKC')
+    if (/科技|人工智能|大模型|智能体|芯片|半导体|算力|量子|机器人|自动驾驶|光钟|数字化|集成电路|\b(?:AI|GPU|GPT|API)\b/i.test(text)) tags.add('科技')
+    if (/经济|财政|货币政策|利率|税率|消费税|投资|外贸|进出口|关税|贸易|就业|融资|物价|内需|零售|产业政策|\b(?:GDP|CPI|PPI)\b/i.test(text)) tags.add('经济')
+    if (region) tags.add('周边')
+  }
+  if (!region && item.category!=='周边') tags.delete('周边')
+  return [...tags]
+}
+
+export function inColumn(item,focus,tab) {
+  if (item.category==='周边' && !matchRegion(item,focus)) return false
+  return !tab || tab==='all' || itemColumns(item,focus).includes(tab)
+}
+
 export function matchFocus(item,focus) {
   const region=matchRegion(item,focus)
   if (item.category==='周边' || region) return region
   const project=focus.projects.find(p=>inProject(item,p))
   if (project) return project.name
-  if (focus.sitesOnly && fromSite(item,focus.sites)) return '指定来源'
+  if (focus.sitesOnly && !focus.projects.length && !focus.topics.length && !focus.keywords.length &&
+    !focus.regions.length && fromSite(item,focus.sites)) return '指定来源'
   if (!focus.topics.length && !focus.keywords.length) return ''
   const text=[item.title,item.fact,item.comment,...Object.values(item.report||{}),...item.sources.map(s=>s.name)].join(' ').normalize('NFKC').toLowerCase()
   const hit=word=>text.includes(word.toLowerCase())

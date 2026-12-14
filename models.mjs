@@ -4,12 +4,7 @@ import { createHash,randomUUID } from 'node:crypto'
 import { homedir } from 'node:os'
 import { spawnSync } from 'node:child_process'
 import { data } from './store.mjs'
-
-export const hosts = {
-  openai:'https://api.openai.com/v1/responses',
-  anthropic:'https://api.anthropic.com/v1/messages',
-  xai:'https://api.x.ai/v1/responses'
-}
+import { endpoint,isProvider,isRelay,relayConfig,validModel } from './web/providers.js'
 
 const windows=process.platform==='win32'
 const base=windows?(process.env.LOCALAPPDATA||join(homedir(),'AppData','Local')):join(homedir(),'.config')
@@ -42,15 +37,15 @@ function readModels(root) {
   }
 }
 
-// 只返回已保存的模型名称和随机版本号。密钥只在调用模型时读取使用。
+// 仅返回编辑所需的公开字段，禁止直接展开磁盘配置。
 export function modelStatus(root=privateDir) {
   const models=readModels(root)
-  return Object.fromEntries(Object.keys(hosts).filter(p=>models[p]).map(p=>
-    [p,{model:models[p].model,revision:models[p].revision}]))
+  return Object.fromEntries(Object.entries(models).filter(([p])=>isProvider(p)).map(([p,{model,revision,relay}])=>
+    [p,{model,revision,...isRelay(p)?{relay:relayConfig(relay)}:{}}]))
 }
 
-export function saveModel({provider,model,key,revision,remove=false},root=privateDir) {
-  if (typeof provider!=='string' || !Object.hasOwn(hosts,provider) || typeof remove!=='boolean') throw Error()
+export function saveModel({provider,model,key,revision,remove=false,relay},root=privateDir) {
+  if (!isProvider(provider) || typeof remove!=='boolean') throw Error()
   const models=readModels(root)
   const old=models[provider]
   if (revision!==(old?.revision??null)) return null
@@ -58,11 +53,16 @@ export function saveModel({provider,model,key,revision,remove=false},root=privat
     if (!old) throw Error()
     delete models[provider]
   } else {
-    const reuse=key==='' && old?.secret
-    if ((!reuse && (typeof key!=='string' || !/^[!-~]{1,4096}$/.test(key))) ||
-        typeof model!=='string' || !/^[a-z0-9][a-z0-9._:/-]{0,159}$/i.test(model) ||
-        /^(sk-|xai-[a-z0-9_-]{24,})/i.test(model) || model===key) throw Error()
-    models[provider]={model,secret:reuse||protect(key),revision:randomUUID()}
+    if (!validModel(model) || typeof key!=='string' || (!key && !old?.secret) ||
+        (key && !/^[!-~]{1,4096}$/.test(key)) || (!isRelay(provider) && relay!==undefined)) throw Error()
+    const route=isRelay(provider)?relayConfig(relay):undefined
+    if (route) {
+      endpoint(route,model)
+      if (!key && ['base','full','format','auth'].some(k=>route[k]!==old.relay[k])) throw Error()
+      if (Object.entries(models).some(([p,m])=>p!==provider && m.relay?.name===route.name)) throw Error()
+    }
+    if (key && [model,route?.name,route?.base].some(s=>s?.includes(key))) throw Error()
+    models[provider]={model,relay:route,secret:key?protect(key):old.secret,revision:randomUUID()}
   }
   mkdirSync(root,{recursive:true,mode:0o700})
   const file=join(root,'api.json')
@@ -77,8 +77,12 @@ export function saveModel({provider,model,key,revision,remove=false},root=privat
 }
 
 export function credentials(provider,root=privateDir,env=process.env) {
-  if (!Object.hasOwn(hosts,provider)) throw Error('请选择支持的供应商')
+  if (!isProvider(provider)) throw Error('请选择支持的供应商')
   const saved=readModels(root)[provider]
+  if (isRelay(provider)) {
+    if (!saved) throw Error('该中转配置不存在，请在模型与 API 中重新选择')
+    return {model:saved.model,key:protect(saved.secret,true),relay:relayConfig(saved.relay)}
+  }
   if (saved) return {model:saved.model,key:protect(saved.secret,true)}
   return {model:env.BOARD_MODEL,key:env[provider.toUpperCase()+'_API_KEY']}
 }

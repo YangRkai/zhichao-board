@@ -1,7 +1,9 @@
-import { defaults, topics, parseWords, matchFocus, matchRegion, validateFocus, excluded } from './focus.js'
-import { agentTask, fillCommand, plan, temporaryTopic } from './plan.js'
+import { defaults, topics, parseWords, matchFocus, columns as categories, itemColumns, inColumn, validateFocus, excluded, searchRows } from './focus.js'
+import { agentTask, fillCommand, plan, temporaryTopic, searchPlan } from './plan.js'
+import { presets,formats,endpoint,isRelay,relayConfig,validModel } from './providers.js'
 const $ = id=>document.getElementById(id)
 const paths = {
+  star:'M12 2.5l2.94 6 6.6.96-4.78 4.66 1.13 6.58L12 17.6l-5.9 3.1 1.14-6.58-4.78-4.66 6.6-.96Z',
   settings:'M3 6h3m4 0h11M3 12h11m4 0h3M3 18h5m4 0h9M10 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0M18 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0M12 18a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
   search:'M17 17l5 5 M19 11a8 8 0 1 1-16 0 8 8 0 1 1 16 0',
   moon:'M21 13A9 9 0 0 1 11 3a9.3 9.3 0 1 0 10 10Z',
@@ -21,7 +23,6 @@ const paths = {
 const icon = name=>`<svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[name]}"/></svg>`
 document.querySelectorAll('[data-icon]').forEach(el=>el.outerHTML=icon(el.dataset.icon))
 const escape = s=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
-const categories = {会议:'重要会议',科技:'科技前沿',经济:'经济动态',周边:'地区动态'}
 const tabs = {all:'情报总览',...categories}
 const filters = {all:'全部',major:'重大',related:'与我相关'}
 let tab = 'all', filter = 'all', limit = 20, data={items:[],settings:defaults}, selected, etag, offline = false
@@ -51,17 +52,25 @@ function choose(k,mode=data.settings.home) {
   limit=20
   $('search').value=''
   browse=false
+  $('starFilter').value='0'
   $('projectFilter').value=''
   draw()
   window.scrollTo(0,0)
 }
-$('nav').onclick=e=>{if(e.target.dataset.tab) choose(e.target.dataset.tab)}
+$('nav').onclick=e=>{
+  const key=e.target.dataset.tab
+  if (!key) return
+  tab=key
+  limit=20
+  draw()
+  window.scrollTo(0,0)
+}
 $('modes').onclick=e=>{if(e.target.dataset.filter) {filter=e.target.dataset.filter;limit=20;draw()}}
 $('search').oninput=()=>{limit=20;list(true)}
 $('projectFilter').onchange=()=>{limit=20;list()}
 $('browse').onclick=()=>{
   browse=!usingLibrary()
-  if (!browse) { $('search').value=''; $('projectFilter').value='' }
+  if (!browse) { $('search').value=''; $('projectFilter').value=''; $('starFilter').value='0' }
   else filter='all'
   limit=20
   draw()
@@ -75,18 +84,181 @@ document.addEventListener('keydown',e=>{
   }
 })
 const source = s=>`<a href="${escape(s.url)}" target="_blank" rel="noopener noreferrer">${escape(s.name)}${icon('external')}</a>`
-const tags = i=>`<span class="tag" data-cat="${i.category}">${i.category}</span>${i.major?'<span class="major">重大</span>':''}`
-const usingLibrary=()=>Boolean(browse || $('search').value.trim() || $('projectFilter').value)
-async function loadLibrary(id,offset=0) {
-  $('more').disabled=true
-  const params=new URLSearchParams({q:$('search').value.trim(),topic:$('projectFilter').value,category:tab,mode:filter,offset})
+const tags = i=>itemColumns(i,data.settings).map(k=>`<span class="tag" data-cat="${k}">${k==='周边'?'地区':k}</span>`).join('')+
+  (i.major?'<span class="major">重大</span>':'')
+const threshold=()=>Number($('starFilter').value)
+const usingLibrary=()=>Boolean(browse || threshold() || $('search').value.trim() || $('projectFilter').value)
+const starKey=item=>'zhichao.star.'+item.sources[0].url
+function score(item) {
+  const value=localStorage.getItem(starKey(item))
+  // 兼容旧版五星记录，只在用户重新选择时写入。
+  return /^[1-5]$/.test(value)?Math.min(3,Number(value)):0
+}
+function renderStar(button,item) {
+  const slot=button.parentElement
+  if (!button.dataset.stars) {
+    // 右侧原位为一星，向左拖动逐级增加。
+    button.dataset.stars='1'
+    // 同一个画布内收放星形，避免切换星级时挤动旁边的复制按钮。
+    button.innerHTML=icon('star')
+    const svg=button.firstElementChild
+    svg.append(svg.firstElementChild.cloneNode(),svg.firstElementChild.cloneNode())
+    button.insertAdjacentHTML('beforebegin',[3,2].map(i=>
+      `<button type="button" data-stars="${i}" inert>${icon('star')}</button>`).join(''))
+  }
+  button.dataset.score=score(item)
+  collapseStars(slot)
+  slot.onclick=e=>{
+    const target=e.target.closest('button')
+    if (!target) return
+    if (!slot.classList.contains('expanded')) return rate(button)
+    const value=Number(target.dataset.stars)
+    saveRating(item,value===score(item)?0:value)
+  }
+  button.onpointerdown=e=>holdStar(e,button,item)
+}
+function saveRating(item,value) {
+  closeStars(true)
   try {
-    const response=await fetch('/api/library?'+params,{signal:AbortSignal.timeout(8000)})
-    if (!response.ok) throw Error()
-    const page=await response.json()
+    if (value) localStorage.setItem(starKey(item),String(value))
+    else localStorage.removeItem(starKey(item))
+  } catch {notify('浏览器存储不可用，未能保存星级');return}
+  if (reader.open) renderStar($('rateArticle'),selected)
+  for (const btn of $('items').querySelectorAll('[data-rate]')) {
+    if (starKey(resolveItem(btn.dataset.rate))===starKey(item)) renderStar(btn,item)
+  }
+  if (threshold()) loadLibrary(++queryId,0,Math.max(20,results.length))
+}
+function collapseStars(slot) {
+  slot.classList.remove('expanded')
+  slot.removeAttribute('role')
+  slot.removeAttribute('aria-label')
+  const button=slot.lastElementChild
+  const n=Number(button.dataset.score)
+  button.ariaExpanded='false'
+  button.title=button.ariaLabel=n?'调整星标，当前 '+n+' 星':'添加星标'
+  for (const option of slot.children) {
+    option.inert=option!==button
+    option.removeAttribute('aria-pressed')
+    option.classList.toggle('lit',Number(option.dataset.stars)<=n)
+  }
+}
+function closeStars(restoreFocus=false) {
+  const slot=document.querySelector('.starSlot.expanded')
+  if (!slot) return
+  collapseStars(slot)
+  if (restoreFocus) slot.lastElementChild.focus({preventScroll:true})
+}
+function rate(button,drag=false) {
+  closeStars()
+  const slot=button.parentElement,n=Number(button.dataset.score)
+  slot.classList.add('expanded')
+  slot.setAttribute('role','group')
+  slot.ariaLabel='选择星级，再选当前星级可取消'
+  button.ariaExpanded='true'
+  for (const option of slot.children) {
+    const i=Number(option.dataset.stars)
+    option.inert=false
+    option.title=option.ariaLabel=i===n?'取消星标，当前 '+i+' 星':i+' 星'
+    option.ariaPressed=String(i===n)
+    option.classList.toggle('lit',i<=n)
+  }
+  if (!drag) slot.querySelector('[data-stars="'+(n||1)+'"]').focus({preventScroll:true})
+  return slot
+}
+function holdStar(start,button,item) {
+  if (!start.isPrimary || start.button!==0 || button.ariaExpanded==='true') return
+  const slot=button.parentElement
+  const controller=new AbortController()
+  const options={signal:controller.signal}
+  let picker,moved=false
+  const timer=setTimeout(()=>{
+    if (!button.isConnected || (reader.contains(button) && !reader.open)) return cancel()
+    // 将后续事件交给固定位置的外层，避免松开时再次触发星标或相邻的复制按钮。
+    slot.setPointerCapture(start.pointerId)
+    picker=rate(button,true)
+  },180)
+  function cancel() {
+    clearTimeout(timer)
+    controller.abort()
+    if (picker?.isConnected && picker.classList.contains('expanded')) closeStars()
+  }
+  function hit(e) {
+    for (const option of picker.children) {
+      const r=option.getBoundingClientRect()
+      if (e.clientX>=r.left && e.clientX<r.right && e.clientY>=r.top && e.clientY<=r.bottom)
+        return Number(option.dataset.stars)
+    }
+    return 0
+  }
+  document.addEventListener('pointermove',e=>{
+    if (e.pointerId!==start.pointerId) return
+    if (Math.hypot(e.clientX-start.clientX,e.clientY-start.clientY)>5) moved=true
+    if (!picker) {if (moved) cancel();return}
+    if (!picker.isConnected || !picker.classList.contains('expanded')) return cancel()
+    if (!moved) return
+    const value=hit(e)
+    for (const btn of picker.children) btn.classList.toggle('lit',Number(btn.dataset.stars)<=value)
+  },options)
+  document.addEventListener('pointerup',e=>{
+    if (e.pointerId!==start.pointerId) return
+    clearTimeout(timer)
+    controller.abort()
+    if (!picker?.isConnected || !picker.classList.contains('expanded') || !moved) return
+    const value=hit(e)
+    if (value) saveRating(item,value)
+    else closeStars()
+  },options)
+  document.addEventListener('pointercancel',e=>{if(e.pointerId===start.pointerId) cancel()},options)
+  window.addEventListener('blur',cancel,options)
+}
+function dismissStars(e) {
+  if (!e.target.closest('.starSlot')) closeStars()
+}
+document.addEventListener('pointerdown',dismissStars)
+document.addEventListener('focusin',dismissStars)
+document.addEventListener('keydown',e=>{
+  if (e.key==='Escape' && document.querySelector('.starSlot.expanded')) {
+    e.preventDefault()
+    closeStars(true)
+  }
+})
+document.addEventListener('contextmenu',e=>{if (e.target.closest('.starSlot')) e.preventDefault()})
+$('starFilter').onchange=()=>{limit=20;list()}
+async function queryLibrary(offset=0,all=false,pageSize=20) {
+  const min=threshold()
+  const params=new URLSearchParams({q:$('search').value.trim(),topic:$('projectFilter').value,
+    category:tab,mode:filter,offset:min?0:offset,all:min||all?1:0})
+  const response=await fetch('/api/library?'+params,{signal:AbortSignal.timeout(30000)})
+  if (!response.ok) throw Error()
+  const page=await response.json()
+  if (!min) return page
+  const items=page.items.filter(i=>score(i)>=min).sort((a,b)=>score(b)-score(a))
+  return {total:items.length,items:all?items:items.slice(offset,offset+pageSize)}
+}
+$('download').onclick=async()=>{
+  $('download').disabled=true
+  const focus=data.settings
+  try {
+    const {items}=await queryLibrary(0,true)
+    if (!items.length) return notify('当前筛选没有可导出的资料')
+    const lines=items.map(item=>JSON.stringify({...item,categories:itemColumns(item,focus),stars:score(item)})+'\n')
+    const link=document.createElement('a')
+    link.href=URL.createObjectURL(new Blob(lines,{type:'application/x-ndjson;charset=utf-8'}))
+    link.download='知潮-'+date(Date.now()).slice(0,10)+'-'+items.length+'条.jsonl'
+    link.click()
+    setTimeout(()=>URL.revokeObjectURL(link.href),30000)
+    notify('已生成 '+items.length+' 条 JSONL 资料')
+  } catch {notify('导出失败，请检查本地服务后重试')}
+  finally { $('download').disabled=false }
+}
+async function loadLibrary(id,offset=0,pageSize=20) {
+  $('more').disabled=true
+  try {
+    const page=await queryLibrary(offset,false,pageSize)
     if (id!==queryId) return
     results=offset?results.concat(page.items):page.items
-    $('feedTitle').textContent='本地库 · '+page.total
+    $('feedTitle').textContent=(threshold()?'星标 · ':'本地库 · ')+page.total
     renderItems(results,true)
     $('more').hidden=results.length>=page.total
   } catch {
@@ -95,6 +267,7 @@ async function loadLibrary(id,offset=0) {
 }
 function list(delay=false) {
   const local=usingLibrary()
+  $('starFilter').classList.toggle('active',!!threshold())
   const first=Boolean(data.revision && !data.total && !local && tab==='all' && !data.scan)
   $('welcome').hidden=!first
   $('stream').hidden=first
@@ -110,8 +283,8 @@ function list(delay=false) {
     searchTimer=setTimeout(()=>loadLibrary(id),delay?200:0)
     return
   }
-  const shown=data.items.filter(i=>(i.category!=='周边'||matchRegion(i,data.settings)) &&
-    (tab==='all'||tab===i.category) && (filter==='all'||(filter==='related'?matchFocus(i,data.settings):i.major)))
+  const shown=data.items.filter(i=>inColumn(i,data.settings,tab) &&
+    (filter==='all'||(filter==='related'?matchFocus(i,data.settings):i.major)))
   renderItems(shown.slice(0,limit),false)
   $('more').hidden=shown.length<=limit
   const {regions,topics,keywords,projects,sitesOnly}=data.settings
@@ -126,12 +299,14 @@ function renderItems(rows,local) {
     const n=local?'L'+index:data.items.indexOf(i)
     return `<article>
       <div class="row"><div class="info">${tags(i)}<time>${local || i.published.slice(0,4)!==date(Date.now()).slice(0,4)?human(i.published):short(i.published)}</time><i></i>${source(i.sources[0])}</div>
-      <button class="icon copy" aria-label="复制该条情报" title="复制该条情报" data-copy="${n}">${icon('copy')}</button></div>
+      <div class="itemTools"><span class="starSlot"><button class="star" data-rate="${n}"></button></span>
+      <button class="icon copy" aria-label="复制该条情报" title="复制该条情报" data-copy="${n}">${icon('copy')}</button></div></div>
       <button class="headline" data-read="${n}">${escape(i.title)}</button>
       <p class="comment"><b>${icon('spark')}AI 点评</b>${escape(i.comment)}</p>
     </article>`
   }).join('') || `<p class="empty">${data.items.length?'没有符合条件的情报。':offline?'无法连接本地服务。':data.scan?.status==='failed'?'采集失败，请检查采集终端。':data.scan?'扫描已完成，暂无符合条件的新情报。':'等待首次采集。'}</p>`
-  if (!rows.length && local) $('items').innerHTML='<p class="empty">本地库没有符合当前筛选条件的资料。</p>'
+  $('items').querySelectorAll('[data-rate]').forEach((button,i)=>renderStar(button,rows[i]))
+  if (!rows.length && local) $('items').innerHTML=threshold()?'<p class="empty">没有符合条件的星标。点击情报旁的星形按钮设置权重。</p>':'<p class="empty">本地库没有符合当前筛选条件的资料。</p>'
 }
 function reports() {
   const all=data.items.filter(i=>i.report)
@@ -143,16 +318,35 @@ function reports() {
 }
 function stats() {
   const start=date(Date.now()-6*86400000).slice(0,10)
-  const week=data.items.filter(i=>i.published>=start && (i.category!=='周边'||matchRegion(i,data.settings)))
+  const week=data.items.filter(i=>i.published>=start && inColumn(i,data.settings,'all')).map(i=>itemColumns(i,data.settings))
+  const total=week.reduce((sum,tags)=>sum+tags.length,0)
   let pos=0, ring='', keys=''
   for (const [k,v] of Object.entries(categories)) {
-    const count=week.filter(i=>i.category===k).length
-    const size=100*count/(week.length||1)
+    const count=week.filter(tags=>tags.includes(k)).length
+    const size=100*count/(total||1)
     ring+=`<circle data-cat="${k}" cx="60" cy="60" r="50" pathLength="100" stroke-dasharray="${Math.max(0,size-1)} 100" stroke-dashoffset="-${pos}" />`
     pos+=size
     keys+=`<div class="row"><span data-cat="${k}"></span>${v}<strong>${count}</strong></div>`
   }
   $('stats').innerHTML=`<div class="ring"><svg viewBox="0 0 120 120" aria-hidden="true"><circle cx="60" cy="60" r="50"/>${ring}</svg><strong>${week.length}</strong>条情报</div><div class="keys">${keys}</div>`
+}
+function qualityView(scan) {
+  if (scan.status==='failed') return ''
+  const q=scan.quality
+  if (!q) return '<p>本轮无检索明细</p>'
+  const met=q.tasks.filter(t=>t.queries>=t.target).length
+  const heading=q.reported?`<p>检索统计 <span>${q.searches} 次 · ${met}/${q.tasks.length} 项达标</span></p>
+    <p>候选原文 <span>${q.candidates} 条 · 重复 ${q.duplicates+q.unchanged} 条</span></p>`
+    :'<p>采集端未提供有效检索统计</p>'
+  return heading+`<details id="quality" ${$('quality')?.open?'open':''}><summary>查看采集明细</summary>
+    <p>本机入库 <span>新增 ${scan.count-q.updated} · 更新 ${q.updated}</span></p>
+    <p>提交 ${q.submitted} 条 <span>未变 ${q.unchanged} · 排除 ${q.excluded}</span></p>
+    <p>栏目变动（可重叠）</p>
+    <div class="columnCounts">${Object.entries(q.columns).map(([k,n])=>`<span>${escape(k)} <b>${n}</b></span>`).join('')}</div>
+    ${q.reported?`<p>采集端筛除</p><small>重复 ${q.duplicates} · 过期 ${q.expired} · 未核实 ${q.unverified} · 其他 ${q.other}</small>`:''}
+    <div class="attempts"><small>领域</small><small>实查 / 目标</small><small>候选</small>
+    ${q.tasks.map(t=>`<span>${escape(t.key.replace(/^领域\//,'').replace('/',' · '))}</span><span class="${t.queries<t.target?'short':''}">${t.queries??'—'} / ${t.target}</span><span>${t.candidates??'—'}</span>`).join('')}</div>
+    <small>检索与候选由采集端上报，入库由本机核算。达标只表示达到检索次数。</small></details>`
 }
 function status() {
   const {scan,lastSuccess}=data
@@ -165,7 +359,7 @@ function status() {
   $('health').innerHTML=scan?`<p>最近扫描 <span>${date(new Date(scan.at))}</span></p>
     <p>采集方式 <span>${escape(scan.provider)}</span></p>
     <p>本轮结果 <span>${scan.status==='failed'?'失败，保留旧数据':(scan.status==='partial'?'部分覆盖 · ':'')+scan.count+' 条变动'}</span></p>
-    ${lastSuccess&&scan.status==='failed'?`<p>上次成功 <span>${date(new Date(lastSuccess))}</span></p>`:''}`:'<p>尚无扫描记录</p>'
+    ${qualityView(scan)}${lastSuccess&&scan.status==='failed'?`<p>上次成功 <span>${date(new Date(lastSuccess))}</span></p>`:''}`:'<p>尚无扫描记录</p>'
   if (!data.items.length && scan) $('health').insertAdjacentHTML('beforeend',
     scan.status==='failed'?'<p>请查看采集终端的错误提示。</p>':'<p>已完成扫描，暂无符合条件的新情报。</p>')
 }
@@ -237,7 +431,7 @@ function reportContent(i) {
   $('chapters').innerHTML=chapters.map(([id,label])=>`<button data-chapter="${id}">${escape(label)}</button>`).join('')
   markChapter('summary')
   return `<section id="summary" tabindex="-1">
-    <div class="byline">${i.major?'<span class="major">重大</span>':''}<time>${human(i.published)}</time> · 北京时间<span>原文 ${i.sources.length} 份</span></div>
+    <div class="byline">${tags(i)}<time>${human(i.published)}</time> · 北京时间<span>原文 ${i.sources.length} 份</span></div>
     <h2 id="headline">${i.title.split(/(?<=[，：？！])/).map(s=>`<span>${escape(s)}</span>`).join('')}</h2>
     <div class="takeaway"><h3>${icon('spark')}AI 核心判断</h3>${paragraphs(i.comment)}</div>
     <h3>事实摘要</h3>${paragraphs(i.fact)}
@@ -251,6 +445,7 @@ function reportContent(i) {
 }
 function open(i) {
   selected=i
+  renderStar($('rateArticle'),i)
   jumped=null
   reader.classList.toggle('deep',Boolean(i.report))
   $('chapters').hidden=!i.report
@@ -264,6 +459,35 @@ function open(i) {
 }
 const prefs=$('preferences')
 let editRevision,page='personal'
+let levels=new Map(),levelMarkup=''
+function showLevels(input) {
+  const focused=input.scope==='focused'
+  $('scopeHint').textContent=focused?'只查联网关注点。需要会议时，在「关注」中选重大会议。':'基础领域和个人关注点分开查。关闭基础领域仍会查单独添加的关注点。'
+  const rows=searchRows(input).sort((a,b)=>a.base-b.base)
+  const box=$('levels')
+  const names=['关','轻量','常规','重点']
+  const buttons=rows.map(r=>{
+    const title=r.base?r.name:r.type+' · '+r.name
+    return `<div class="levelRow" role="group" aria-label="${escape(title)}">
+      <span>${escape(title)}<small>${r.target} 次</small></span>
+      <div>${names.map((label,n)=>!r.base && !n?'':`<button type="button" data-level="${n}" data-key="${escape(r.key)}" aria-pressed="${r.level===n}">${label}</button>`).join('')}</div></div>`
+  }).join('')
+  if (levelMarkup!==buttons) {
+    const index=[...box.querySelectorAll('button')].indexOf(document.activeElement)
+    box.innerHTML=buttons
+    levelMarkup=buttons
+    if (index>=0) box.querySelectorAll('button')[index]?.focus({preventScroll:true})
+  }
+  const {total,extra}=searchPlan(input)
+  $('scanBudget').textContent=total?'计划 '+total+' 次 · 补查最多 '+extra+' 次':'尚未选择'
+}
+$('levels').onclick=e=>{
+  const button=e.target.closest('button')
+  if (!button) return
+  levels.set(button.dataset.key,Number(button.dataset.level))
+  preview()
+}
+$('editFocus').onclick=()=>showPage('personal')
 function addProject(project={name:'',terms:[]}) {
   const row=document.createElement('div')
   row.className='project'
@@ -294,6 +518,7 @@ const topicButtons=Object.keys(topics).map(name=>{
   return button
 })
 function populate(settings) {
+  levels=new Map(settings.levels)
   for (const b of topicButtons) b.ariaPressed=String(settings.topics.includes(b.textContent))
   $('regions').value=settings.regions.join('、')
   $('words').value=settings.keywords.join('、')
@@ -306,7 +531,8 @@ function populate(settings) {
   preview()
 }
 function draft() {
-  return validateFocus({
+  const input={
+    levels:[...levels],
     projects:projects(),lens:$('lens').value.trim(),exclude:parseWords($('exclude').value),
     sites:parseWords($('sites').value),sitesOnly:$('sitesOnly').checked,
     scope:$('scope').value,hours:$('hours').valueAsNumber,limit:$('limit').valueAsNumber,
@@ -314,7 +540,9 @@ function draft() {
     topics:topicButtons.filter(b=>b.ariaPressed==='true').map(b=>b.textContent),
     keywords:parseWords($('words').value),online:$('online').checked,
     home:$('home').value,compact:$('compact').checked,showAI:$('showAI').checked
-  })
+  }
+  if (page==='monitor') showLevels(input)
+  return validateFocus(input)
 }
 function preview() {
   if (prefs.open && page==='models') return
@@ -335,69 +563,142 @@ function preview() {
   }
 }
 let models,modelRequest=0
+function providerOptions(menu,entries,selected) {
+  menu.replaceChildren()
+  function group(label) {
+    const g=document.createElement('optgroup')
+    g.label=label
+    menu.append(g)
+    return g
+  }
+  const official=group('供应商预设')
+  for (const [id,p] of Object.entries(presets))
+    official.append(new Option(p.name+(entries[id]?' · 已保存':''),id))
+  const relays=group('自定义中转')
+  for (const [id,p] of Object.entries(entries))
+    if (isRelay(id)) relays.append(new Option(p.relay.name+' · '+p.model,id))
+  if (menu.id==='apiProvider') relays.append(new Option('＋ 新增中转','new'))
+  if (!relays.children.length) relays.remove()
+  menu.value=selected
+  if (!menu.value) menu.value=Object.keys(entries)[0]||'openai'
+}
+for (const [id,[name]] of Object.entries(formats)) $('apiFormat').add(new Option(name,id))
+function currentRelay() {
+  return relayConfig({name:$('relayName').value,base:$('apiBase').value.trim(),
+    format:$('apiFormat').value,auth:$('apiAuth').value,full:$('fullUrl').checked})
+}
+function previewRoute() {
+  const id=$('apiProvider').value,saved=models?.[id],preset=presets[id]
+  const format=preset?.format||$('apiFormat').value,model=$('modelId').value.trim()
+  const tool=format==='deepseek'?(/v4-pro/i.test(model)?'web_search':'deepseek_web_search'):formats[format][3]
+  $('routeProtocol').textContent=formats[format][0]+' · '+tool
+  const old=saved?.relay
+  const changed=old && (old.base!==$('apiBase').value.trim() || old.format!==format ||
+    old.auth!==$('apiAuth').value || old.full!==$('fullUrl').checked)
+  $('apiStatus').textContent=!models?'读取中…':changed?'需要新密钥':saved?'本机已保存':'尚未配置'
+  $('apiKey').placeholder=saved&&!changed?'留空保留已存密钥':'粘贴此配置专用的 API Key'
+  $('keyHint').textContent=changed?'地址、协议或认证方式已更改，请重新输入密钥。':'密钥不会回显。切换配置或离开本页会清空输入框。'
+  $('prefError').textContent=''
+  try {
+    const route=preset||relayConfig({name:'中转',base:$('apiBase').value.trim(),format,auth:$('apiAuth').value,full:$('fullUrl').checked})
+    $('routeUrl').textContent='POST '+endpoint(route,validModel(model)?model:'')
+  } catch(error) {
+    $('routeUrl').textContent=$('apiBase').value.trim()?error.message:'输入地址后预览实际请求路径'
+  }
+}
 function displayModel() {
-  const provider=$('apiProvider').value
-  const saved=models?.[provider]
+  const provider=$('apiProvider').value,saved=models?.[provider],preset=presets[provider]
+  const route=saved?.relay||preset
+  $('relayFields').hidden=!!preset
+  $('relayName').value=saved?.relay?.name||''
+  $('apiBase').value=saved?.relay?.base||''
+  $('apiFormat').value=route?.format||'responses'
+  $('apiAuth').value=route?.auth||'bearer'
+  $('fullUrl').checked=!!route?.full
   $('apiKey').value=''
   $('modelId').value=saved?.model||''
-  $('apiStatus').textContent=!models?'读取中…':saved?'本机已保存':'尚未在此配置'
-  $('apiKey').placeholder=saved?'已保存，留空保留原密钥':'粘贴此供应商的 API Key'
-  $('keyHint').textContent=saved?'原密钥不会显示。填写新密钥后保存即可替换。':'各家配置独立保存。这里的配置优先于环境变量。'
-  $('scanText').textContent='node ingest.mjs scan '+provider
-  $('prefError').textContent=''
-  for (const id of ['modelId','apiKey','apiProvider','save']) $(id).disabled=!models
+  $('modelId').placeholder=preset?.hint||'填写支持联网搜索的模型 ID'
+  $('modelHints').replaceChildren(...(provider==='deepseek'?['deepseek-flash','deepseek-v4-pro']:[]).map(id=>new Option(id,id)))
+  $('scanBox').hidden=provider==='new'
+  $('scanText').textContent=provider==='new'?'':'node ingest.mjs scan '+provider
   $('removeApi').disabled=!saved
+  previewRoute()
 }
 async function editModel(action='load') {
-  const provider=$('apiProvider').value
-  const revision=models?.[provider]?.revision??null
-  const remove=action==='remove'
-  const key=$('apiKey').value.trim(),model=$('modelId').value.trim()
+  const menu=$('apiProvider')
+  const selected=menu.value,remove=action==='remove'
+  const provider=selected==='new'?'relay-'+crypto.randomUUID().slice(-12):selected
+  const revision=models?.[selected]?.revision??null
+  let options={}
   if (action==='load') {
     models=null
-    displayModel()
-  } else if (remove) {
-    if (!confirm('移除此供应商在看板保存的模型和密钥？环境变量和供应商账户不受影响。')) return
-  } else if (!model || (!revision && !key)) {
-    $('prefError').textContent='请填写模型 ID 和对应的 API Key'
-    return
+    $('apiStatus').textContent='读取中…'
+  } else {
+    if (!models || $('apiFields').disabled) return
+    const value={provider,revision,remove}
+    if (remove) {
+      if (!confirm('移除此配置在本机保存的模型和密钥？环境变量和供应商账户不受影响。')) return
+    } else {
+      try {
+        const model=$('modelId').value.trim(),key=$('apiKey').value.trim()
+        if (isRelay(provider)) {
+          const relay=currentRelay()
+          if (Object.entries(models).some(([id,p])=>id!==provider && p.relay?.name===relay.name)) throw Error('中转名称已存在')
+          endpoint(relay,model)
+          value.relay=relay
+        }
+        if (!validModel(model)) throw Error('请检查模型 ID，不能填写密钥或包含空格')
+        if (!key && (!revision || (value.relay && ['base','format','auth','full'].some(k=>value.relay[k]!==models[selected].relay[k]))))
+          throw Error('请填写此配置专用的 API Key')
+        Object.assign(value,{model,key})
+      } catch(e) { $('prefError').textContent=e.message; return }
+    }
+    options={method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(value)}
   }
   const id=++modelRequest
-  for (const field of ['modelId','apiKey','apiProvider','save','removeApi']) $(field).disabled=true
+  $('apiFields').disabled=$('save').disabled=$('removeApi').disabled=true
   try {
-    const options=action==='load'?{}:{method:'PUT',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify(remove?{provider,revision,remove}:{provider,revision,model,key})}
-    const res=await fetch('/api/models',{...options,signal:AbortSignal.timeout(6000)})
+    const res=await fetch('/api/models',{...options,signal:AbortSignal.timeout(12000)})
     if (!res.ok) throw Error(res.status===409?'配置已在其他页面更新，请重新打开此页':
-      res.status===400?'请检查模型 ID 和密钥格式，密钥不能包含空格或换行':'无法访问本机 API 配置')
+      res.status===400?'请检查地址、协议、模型与密钥格式，切换地址需重新填写密钥':'无法访问本机 API 配置')
     const result=await res.json()
     if (id!==modelRequest) return
     models=result
+    providerOptions(menu,models,remove?'':provider)
     displayModel()
+    if (byApi && $('fill').open) {
+      providerOptions($('provider'),models,action==='save'?provider:$('provider').value)
+      showGoal()
+    }
     if (action!=='load') notify(remove?'已移除本机配置':'已保存模型和密钥')
   } catch (error) {
     if (id!==modelRequest) return
     $('prefError').textContent=error.name==='Error'?error.message:'请检查本地服务后重试'
     if (!models) $('apiStatus').textContent='读取失败'
-    else {
-      for (const field of ['modelId','apiKey','apiProvider','save']) $(field).disabled=false
-      $('removeApi').disabled=!revision
+  } finally {
+    if (id===modelRequest) {
+      $('apiFields').disabled=$('save').disabled=!models
+      $('removeApi').disabled=!models?.[menu.value]
     }
   }
 }
 function clearModelForm() {
   modelRequest++
-  $('apiKey').value=''
-  $('modelId').value=''
+  for (const id of ['apiKey','modelId','apiBase','relayName']) $(id).value=''
+  $('apiProvider').replaceChildren()
+  $('routeUrl').textContent=$('scanText').textContent=''
   models=null
 }
 prefs.addEventListener('close',clearModelForm)
 $('apiProvider').onchange=displayModel
+$('addRelay').onclick=()=>{ $('apiProvider').value='new'; displayModel(); $('relayName').focus() }
+$('apiFormat').onchange=()=>{ $('apiAuth').value=formats[$('apiFormat').value][2]; previewRoute() }
+$('relayFields').oninput=$('modelId').oninput=previewRoute
 $('removeApi').onclick=()=>editModel('remove')
 $('copyScan').onclick=()=>copyText($('scanText').textContent,'采集命令')
 function showPage(key) {
   if (key===page && prefs.open) return
-  if (page==='models') clearModelForm()
+  if (page==='models' && prefs.open) clearModelForm()
   page=key
   for (const btn of $('prefPages').children) {
     const active=key===btn.dataset.page
@@ -427,7 +728,7 @@ $('planLink').onclick=()=>openSettings('monitor')
 $('startApi').onclick=()=>openSettings('models')
 $('apiGuide').onclick=()=>showPage('models')
 $('fillApiSettings').onclick=()=>{
-  $('apiProvider').value=$('provider').value
+  $('apiProvider').replaceChildren(new Option('读取中…',$('provider').value))
   openSettings('models')
 }
 $('copyAgent').onclick=$('startAgent').onclick=async()=>{
@@ -456,6 +757,10 @@ async function showGoal() {
   const valid=$('fillForm').checkValidity()
   $('cmdText').textContent=$('fillStats').textContent=$('budget').textContent=''
   $('copyFill').disabled=true
+  if (byApi && !$('provider').value) {
+    $('nextFill').textContent='未选中 API 配置，请重新选择'
+    return
+  }
   if (temporary) {
     try {temporaryTopic(topic)} catch(error) { $('nextFill').textContent=error.message; return }
     $('nextFill').textContent='正在核对本地进度…'
@@ -488,8 +793,29 @@ $('fillLink').onclick=$('startFill').onclick=()=>{
   $('fill').showModal()
   $('fill').scrollTop=0
 }
-$('byAgent').onclick=()=>{byApi=false;showGoal()}
-$('byApi').onclick=()=>{byApi=true;showGoal()}
+let fillRequest=0
+function clearProviders() {
+  fillRequest++
+  byApi=false
+  $('provider').replaceChildren()
+}
+$('fill').addEventListener('close',clearProviders)
+$('byAgent').onclick=()=>{clearProviders();showGoal()}
+$('byApi').onclick=async()=>{
+  if (byApi && $('provider').value) return
+  const id=++fillRequest
+  byApi=true
+  showGoal()
+  $('nextFill').textContent='正在读取 API 配置…'
+  try {
+    const response=await fetch('/api/models',{signal:AbortSignal.timeout(6000)})
+    if (!response.ok) throw Error()
+    const entries=await response.json()
+    if (id!==fillRequest) return
+    providerOptions($('provider'),entries,'')
+    showGoal()
+  } catch {if (id===fillRequest) $('nextFill').textContent='请检查本地服务并重新选择 API 连续填充'}
+}
 $('fillForm').oninput=showGoal
 $('fillForm').onsubmit=e=>e.preventDefault()
 $('exitFill').onclick=()=>$('fill').close()
@@ -543,17 +869,17 @@ async function copy(i) {
   try {await navigator.clipboard.writeText(body);notify('已复制全文和来源')}
   catch {notify('剪贴板不可用，请选择正文复制')}
 }
+const resolveItem=id=>id.startsWith('L')?results[Number(id.slice(1))]:data.items[id]
 document.addEventListener('click',e=>{
   const button=e.target.closest('button')
   if (!button) return
   const d=button.dataset
-  const resolve=id=>id.startsWith('L')?results[Number(id.slice(1))]:data.items[id]
-  if ('read' in d) open(resolve(d.read))
-  if ('copy' in d) copy(resolve(d.copy))
+  if ('read' in d) open(resolveItem(d.read))
+  if ('copy' in d) copy(resolveItem(d.copy))
 })
 $('copyAll').onclick=()=>copy(selected)
 $('close').onclick=()=>$('article').close()
-reader.onclose=()=>{if (reader.contains($('toast'))) $('toast').hidden=true}
+reader.onclose=()=>{closeStars();if (reader.contains($('toast'))) $('toast').hidden=true}
 $('article').onclick=e=>{if(e.target===$('article')) $('article').close()}
 document.querySelector('.meta').insertAdjacentHTML('beforeend','<i></i><span id="fresh"></span>')
 async function poll() {
