@@ -18,7 +18,7 @@
 <a class="brand" href="/"><img src="/icon.svg" alt="" width="34" height="34">知潮</a>
 <nav aria-label="信息分类" id="nav"></nav>
 <div class="tools">
-<label class="search"><span data-icon="search"></span><input aria-label="搜索情报和来源" type="search" placeholder="搜索情报" id="search"><kbd>/</kbd></label>
+<label class="search"><span data-icon="search"></span><input aria-label="搜索本地资料和来源" type="search" placeholder="搜索本地资料" maxlength="200" id="search"><kbd>/</kbd></label>
 <button id="theme" class="icon" aria-label="切换深色模式"></button>
 <button id="settings" class="icon" title="个性化设置" aria-label="个性化设置" aria-haspopup="dialog" disabled><span data-icon="settings"></span></button>
 </div>
@@ -40,11 +40,16 @@
 <button class="primary" id="startAgent"><span data-icon="copy"></span>复制 Agent 指令</button></li>
 <li><strong>按需开启定时采集</strong><p>让 Agent 按你选择的频率重复同一条指令。以后改设置，下一轮自动生效。</p></li>
 </ol>
+<button class="setup" id="startFill">从历史资料开始填充 <span data-icon="right"></span></button><br>
 <button class="setup" id="startApi">改用带搜索功能的模型 API <span data-icon="right"></span></button>
 </div>
 <div id="stream">
-<div class="row heading"><h2><span data-icon="pulse"></span>最新动态</h2>
+<div class="row heading"><h2><span data-icon="pulse"></span><span id="feedTitle">最新动态</span></h2>
 <div id="modes" class="segments" aria-label="筛选动态"></div></div>
+<div class="row" id="libBar">
+<button id="browse" class="setup" aria-pressed="false">浏览本地库</button>
+<select id="projectFilter" aria-label="本地专题筛选" hidden></select>
+<button id="fillLink" class="link">填充模式<span data-icon="right"></span></button></div>
 <div id="items"></div>
 <button id="more" hidden>加载更多</button>
 </div>
@@ -74,14 +79,17 @@
 <form id="prefForm">
 <div class="row dialogbar"><h2 id="prefTitle"><span data-icon="settings"></span>个性化设置</h2>
 <button type="button" class="icon" id="dismiss" aria-label="取消并关闭设置"><span data-icon="close"></span></button></div>
-<div class="prefBody">
 <div class="segments" id="prefPages" aria-label="设置分类">
-<button type="button" id="personalTab" aria-pressed="true">关注与阅读</button>
-<button type="button" id="monitorTab" aria-pressed="false">自动采集</button>
+<button type="button" data-page="personal">关注</button>
+<button type="button" data-page="custom">专题</button>
+<button type="button" data-page="monitor">采集</button>
+<button type="button" data-page="models">模型与 API</button>
+<button type="button" data-page="view">阅读</button>
 </div>
+<div class="prefBody" id="prefBody">
 <div id="personal">
 <div class="row"><strong id="topicTitle">推荐主题</strong><small id="hits" aria-live="polite"></small></div>
-<p>可多选，也可不选。在「自动采集」中调整监测范围。</p>
+<p>可多选。也可以在「专题」中定义自己的研究方向。</p>
 <div id="topics" role="group" aria-labelledby="topicTitle"></div>
 <label for="regions">关注地区 <small>选填</small></label>
 <input id="regions" type="text" placeholder="输入省、市、区县或区域名称，用逗号分隔" autocomplete="off" maxlength="128" aria-describedby="regionHelp">
@@ -91,7 +99,21 @@
 <p id="wordHelp">用逗号或换行分隔，最多 20 个。主题、地区和关键词共同决定「与我相关」的内容。</p>
 <label class="toggle"><span>关键词也用于联网采集</span><input type="checkbox" id="online" role="switch" aria-describedby="privacy"></label>
 <p id="privacy">默认仅在本机匹配。开启后，Agent 和所用模型可将关键词用于联网检索，请只填公开信息。</p>
-<div class="row view"><label for="home">默认筛选</label>
+<label for="exclude">排除词</label>
+<input id="exclude" placeholder="输入不想看到的词，用逗号分隔">
+<p>仅在本机过滤自动入库和看板显示，保留原有资料。</p>
+</div>
+<div id="custom" hidden>
+<div class="row"><strong>我的专题</strong><button class="setup" type="button" id="addProject">＋ 新建专题</button></div>
+<p>专题名或任一检索词命中即可归入该专题。可分别搜索本地库、填充历史。最多 12 个。</p>
+<div id="projects"></div>
+<label for="lens">关注需求与点评视角</label>
+<textarea id="lens" maxlength="240" rows="3" placeholder="例如，从制造业采购负责人的角度，分析交付周期、替代供应商和成本变化，指出判断依据。"></textarea>
+<p>影响新采集的点评和会议报告，已有资料不重写。</p>
+<p class="notice">本页内容会提供给 Agent 或模型。专题可用于联网检索，视角仅作分析背景。请勿填写身份、客户或公司机密。</p>
+</div>
+<div id="view" hidden>
+<div class="row"><label for="home">默认筛选</label>
 <select id="home"><option value="all">全部</option><option value="major">重大</option><option value="related">与我相关</option></select></div>
 <label class="toggle">紧凑列表<input type="checkbox" id="compact" role="switch"></label>
 <label class="toggle">列表显示 AI 点评<input type="checkbox" id="showAI" role="switch"></label>
@@ -99,31 +121,75 @@
 <div id="monitor" hidden>
 <div class="row"><label for="scope">监测范围</label>
 <select id="scope"><option value="full">综合监测</option><option value="focused">仅关注点</option></select></div>
-<p>综合监测覆盖重大会议、科技和经济。仅关注点模式只查你选定的内容，请在「关注与阅读」里选择要保留的主题。</p>
+<p>综合监测覆盖重大会议、科技和经济。仅关注点模式只查所选范围，需跟踪会议时请勾选「重大会议」。</p>
 <div class="numbers">
 <label>回看时长（小时）<input id="hours" type="number" min="1" max="168" required></label>
 <label>每轮上限（条）<input id="limit" type="number" min="1" max="30" required></label>
 </div>
 <p>回看时长决定检索范围。运行频率由 Agent 的定时任务控制。</p>
+<label for="sites">自选来源网站</label>
+<textarea id="sites" rows="2" placeholder="输入信任的机构域名，用逗号分隔"></textarea>
+<p>优先查询这些公开域名和子域，并扩展内置来源名单。仅填写可信官网，最多 15 个。</p>
+<label class="toggle">主来源仅限自选网站<input type="checkbox" id="sitesOnly" role="switch"></label>
+<p>重大会议仍须有官方通稿。限定网站时请包含相应的官方来源。</p>
 <details open><summary>采集预览</summary><p id="planText"></p></details>
 <strong>使用联网 Agent</strong>
-<p>保存设置后，在知潮项目目录向 Agent 粘贴一次指令。定时运行时复用它，指令不包含个人设置。</p>
+<p>在项目目录向 Agent 粘贴一次指令。定时运行时复用它，设置每轮读取。</p>
 <button type="button" class="setup" id="copyAgent"><span data-icon="copy"></span>复制 Agent 指令</button>
-<details id="apiGuide"><summary>使用模型 API</summary>
-<p>先在终端环境中配置 BOARD_MODEL 和对应密钥，再从项目目录运行一条命令。每次调用会产生供应商费用。</p>
-<pre>OPENAI_API_KEY
-node ingest.mjs scan openai
-
-ANTHROPIC_API_KEY
-node ingest.mjs scan anthropic
-
-XAI_API_KEY
-node ingest.mjs scan xai</pre></details>
+<button type="button" class="setup" id="apiGuide">配置模型与 API <span data-icon="right"></span></button>
+</div>
+<div id="models" hidden>
+<div class="row"><label for="apiProvider">模型供应商</label><small id="apiStatus" role="status"></small></div>
+<select id="apiProvider"><option value="openai">OpenAI</option><option value="anthropic">Anthropic</option><option value="xai">xAI</option></select>
+<label for="modelId">模型 ID</label>
+<input id="modelId" maxlength="160" autocomplete="off" spellcheck="false" autocapitalize="none" placeholder="填写支持联网搜索的模型 ID">
+<label for="apiKey">API Key</label>
+<input id="apiKey" type="password" autocomplete="new-password" spellcheck="false" maxlength="4096" aria-describedby="keyHint">
+<p id="keyHint"></p>
+<div class="notice"><strong>仅保存在本机</strong>
+<p>密钥保存在项目外的用户配置目录，Windows 下由当前账户加密保护。Agent 采集与填充不读取密钥。保存不会联网验证或扣费。</p></div>
+<strong>使用已保存的模型</strong>
+<p>在「填充模式」选同一供应商，或在项目目录执行下方命令采集一轮。调用可能产生费用。</p>
+<div class="row scanLine"><code id="scanText"></code><button id="copyScan" type="button" class="setup">复制命令</button></div>
+</div>
 </div>
 <p id="prefError" role="alert"></p>
-</div>
-<div class="row actions"><button type="button" id="reset">恢复默认</button><button type="submit" id="save">保存设置</button></div>
+<div class="row actions"><button type="button" id="reset">恢复默认</button><button type="button" id="removeApi" hidden>移除本机配置</button><button type="submit" id="save">保存设置</button></div>
 </form>
+</dialog>
+<dialog id="fill" aria-labelledby="fillTitle">
+<div class="row dialogbar"><h2 id="fillTitle"><span data-icon="book"></span>填充模式</h2>
+<button type="button" id="exitFill" class="icon" aria-label="关闭填充模式"><span data-icon="close"></span></button></div>
+<div class="prefBody">
+<strong>把剩余额度变成可检索的数字资产</strong>
+<p>从近到远补齐历史资料。仅执行本次目标，保留进度，不改变定时监测。</p>
+<div class="segments" id="fillModes"><button id="byAgent" aria-pressed="true">Agent 目标指令</button><button id="byApi" aria-pressed="false">API 连续填充</button></div>
+<form id="fillForm">
+<label for="fillTopic">本次目标</label>
+<select id="fillTopic"></select>
+<div id="quickGoal" hidden>
+<input id="tempTopic" aria-label="临时专题检索词" placeholder="例如 工业自动化、机器人、伺服系统" autocomplete="off" maxlength="500">
+<p>填写公开检索词，匹配任一即可。会写入本次指令并用于联网，不加入长期关注。</p>
+</div>
+<div class="numbers">
+<label>每轮覆盖<select id="fillDays"><option value="7">7 天</option><option value="30">30 天</option><option value="90">90 天</option></select></label>
+<label>最多轮数<input id="fillRounds" type="number" min="1" max="30" value="1" required></label>
+<label>每轮上限（条）<input id="fillLimit" type="number" min="1" max="30" required></label>
+<label id="providerLabel" hidden>搜索 API<select id="provider"><option value="openai">OpenAI</option><option value="anthropic">Anthropic</option><option value="xai">xAI</option></select></label>
+</div>
+<div id="apiBudget" hidden>
+<button type="button" id="fillApiSettings" class="setup">填写模型与 API 密钥 <span data-icon="right"></span></button>
+<label>Token 预算（选填）<input id="tokenBudget" type="number" min="1" max="100000000" placeholder="留空仅按轮数停止"></label>
+<p>每轮结束后核对用量，可能超出最后一轮的预算。设预算但缺少用量时停止。搜索费另计。</p>
+</div>
+<div class="notice"><strong id="nextFill"></strong><p id="fillStats"></p><p id="budget"></p></div>
+<details><summary id="cmdTitle">查看目标指令</summary><pre id="cmdText"></pre></details>
+<button type="button" id="copyFill" class="primary"><span data-icon="copy"></span><span id="cmdAction">复制目标指令</span></button>
+<p id="cmdHelp"></p>
+</form>
+<div class="row folder"><code>data/library/</code><button type="button" class="setup" id="copyFolder">复制相对路径</button></div>
+<p>本地 AI 可只读访问此目录。先读 index.json，再按月读取资料。</p>
+</div>
 </dialog>
 <div id="toast" role="status"></div>
 </body></html>

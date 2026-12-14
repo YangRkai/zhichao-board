@@ -1,5 +1,5 @@
-import { defaults, topics, parseWords, matchFocus, matchRegion, validateFocus } from './focus.js'
-import { agentTask, plan } from './plan.js'
+import { defaults, topics, parseWords, matchFocus, matchRegion, validateFocus, excluded } from './focus.js'
+import { agentTask, fillCommand, plan, temporaryTopic } from './plan.js'
 const $ = id=>document.getElementById(id)
 const paths = {
   settings:'M3 6h3m4 0h11M3 12h11m4 0h3M3 18h5m4 0h9M10 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0M18 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0M12 18a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
@@ -25,6 +25,7 @@ const categories = {会议:'重要会议',科技:'科技前沿',经济:'经济�
 const tabs = {all:'情报总览',...categories}
 const filters = {all:'全部',major:'重大',related:'与我相关'}
 let tab = 'all', filter = 'all', limit = 20, data={items:[],settings:defaults}, selected, etag, offline = false
+let browse=false, results=[], searchTimer, queryId=0
 const date = d=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}).format(d)
 const short = x=>x.slice(5,10).replace('-','/')+(x.length>10?' '+x.slice(11,16):'')
 const human = x=>x.slice(0,10)+(x.length>10?' '+x.slice(11,16):'')
@@ -49,14 +50,24 @@ function choose(k,mode=data.settings.home) {
   filter=mode
   limit=20
   $('search').value=''
+  browse=false
+  $('projectFilter').value=''
   draw()
   window.scrollTo(0,0)
 }
 $('nav').onclick=e=>{if(e.target.dataset.tab) choose(e.target.dataset.tab)}
 $('modes').onclick=e=>{if(e.target.dataset.filter) {filter=e.target.dataset.filter;limit=20;draw()}}
-$('search').oninput=()=>{limit=20;list()}
+$('search').oninput=()=>{limit=20;list(true)}
+$('projectFilter').onchange=()=>{limit=20;list()}
+$('browse').onclick=()=>{
+  browse=!usingLibrary()
+  if (!browse) { $('search').value=''; $('projectFilter').value='' }
+  else filter='all'
+  limit=20
+  draw()
+}
 $('allReports').onclick=()=>choose('会议','all')
-$('more').onclick=()=>{limit+=20;list()}
+$('more').onclick=()=>{if (usingLibrary()) loadLibrary(queryId,results.length); else {limit+=20;list()}}
 document.addEventListener('keydown',e=>{
   if (e.key==='/' && !document.querySelector('dialog[open]') && document.activeElement!==$('search')) {
     e.preventDefault()
@@ -65,30 +76,62 @@ document.addEventListener('keydown',e=>{
 })
 const source = s=>`<a href="${escape(s.url)}" target="_blank" rel="noopener noreferrer">${escape(s.name)}${icon('external')}</a>`
 const tags = i=>`<span class="tag" data-cat="${i.category}">${i.category}</span>${i.major?'<span class="major">重大</span>':''}`
-function list() {
-  const q=$('search').value.trim().toLowerCase()
-  const first=Boolean(data.revision && !data.items.length && !q && tab==='all' && !data.scan)
+const usingLibrary=()=>Boolean(browse || $('search').value.trim() || $('projectFilter').value)
+async function loadLibrary(id,offset=0) {
+  $('more').disabled=true
+  const params=new URLSearchParams({q:$('search').value.trim(),topic:$('projectFilter').value,category:tab,mode:filter,offset})
+  try {
+    const response=await fetch('/api/library?'+params,{signal:AbortSignal.timeout(8000)})
+    if (!response.ok) throw Error()
+    const page=await response.json()
+    if (id!==queryId) return
+    results=offset?results.concat(page.items):page.items
+    $('feedTitle').textContent='本地库 · '+page.total
+    renderItems(results,true)
+    $('more').hidden=results.length>=page.total
+  } catch {
+    if (id===queryId) $('items').innerHTML='<p class="empty">无法查询本地资料，请检查服务或刷新页面。</p>'
+  } finally {if(id===queryId) $('more').disabled=false}
+}
+function list(delay=false) {
+  const local=usingLibrary()
+  const first=Boolean(data.revision && !data.total && !local && tab==='all' && !data.scan)
   $('welcome').hidden=!first
   $('stream').hidden=first
-  const shown=data.items.filter(i=>(q||i.category!=='周边'||matchRegion(i,data.settings)) &&
-    (tab==='all'||tab===i.category) && (filter==='all'||(filter==='related'?matchFocus(i,data.settings):i.major)) &&
-    (!q||[i.title,i.fact,i.comment,...Object.values(i.report||{}),...i.sources.map(s=>s.name)].join(' ').toLowerCase().includes(q)))
-  $('items').innerHTML=shown.slice(0,limit).map(i=>{
-    const n=data.items.indexOf(i)
+  $('browse').textContent=local?'返回动态':'本地库 · '+(data.total||0)+' 条'
+  $('browse').ariaPressed=String(local)
+  $('feedTitle').textContent=local?'本地库':'最新动态'
+  clearTimeout(searchTimer)
+  const id=++queryId
+  $('more').disabled=false
+  if (local) {
+    $('more').hidden=true
+    $('items').innerHTML='<p class="empty">正在查询本地库…</p>'
+    searchTimer=setTimeout(()=>loadLibrary(id),delay?200:0)
+    return
+  }
+  const shown=data.items.filter(i=>(i.category!=='周边'||matchRegion(i,data.settings)) &&
+    (tab==='all'||tab===i.category) && (filter==='all'||(filter==='related'?matchFocus(i,data.settings):i.major)))
+  renderItems(shown.slice(0,limit),false)
+  $('more').hidden=shown.length<=limit
+  const {regions,topics,keywords,projects,sitesOnly}=data.settings
+  if (!offline && !shown.length && !regions.length) {
+    if (tab==='周边') $('items').innerHTML='<p class="empty">尚未选择地区。<button class="setup">设置关注地区</button></p>'
+    else if (filter==='related' && !topics.length && !keywords.length && !projects.length && !sitesOnly)
+      $('items').innerHTML='<p class="empty">尚未设置关注点。<button class="setup">选择主题、地区或关键词</button></p>'
+  }
+}
+function renderItems(rows,local) {
+  $('items').innerHTML=rows.map((i,index)=>{
+    const n=local?'L'+index:data.items.indexOf(i)
     return `<article>
-      <div class="row"><div class="info">${tags(i)}<time>${short(i.published)}</time><i></i>${source(i.sources[0])}</div>
+      <div class="row"><div class="info">${tags(i)}<time>${local || i.published.slice(0,4)!==date(Date.now()).slice(0,4)?human(i.published):short(i.published)}</time><i></i>${source(i.sources[0])}</div>
       <button class="icon copy" aria-label="复制该条情报" title="复制该条情报" data-copy="${n}">${icon('copy')}</button></div>
       <button class="headline" data-read="${n}">${escape(i.title)}</button>
       <p class="comment"><b>${icon('spark')}AI 点评</b>${escape(i.comment)}</p>
     </article>`
   }).join('') || `<p class="empty">${data.items.length?'没有符合条件的情报。':offline?'无法连接本地服务。':data.scan?.status==='failed'?'采集失败，请检查采集终端。':data.scan?'扫描已完成，暂无符合条件的新情报。':'等待首次采集。'}</p>`
-  $('more').hidden=shown.length<=limit
-  const {regions,topics,keywords}=data.settings
-  if (!offline && !q && !shown.length && !regions.length) {
-    if (tab==='周边') $('items').innerHTML='<p class="empty">尚未选择地区。<button class="setup">设置关注地区</button></p>'
-    else if (filter==='related' && !topics.length && !keywords.length)
-      $('items').innerHTML='<p class="empty">尚未设置关注点。<button class="setup">选择主题、地区或关键词</button></p>'
-  }
+  if (!rows.length && local) $('items').innerHTML='<p class="empty">本地库没有符合当前筛选条件的资料。</p>'
 }
 function reports() {
   const all=data.items.filter(i=>i.report)
@@ -127,6 +170,10 @@ function status() {
     scan.status==='failed'?'<p>请查看采集终端的错误提示。</p>':'<p>已完成扫描，暂无符合条件的新情报。</p>')
 }
 function draw() {
+  const menu=$('projectFilter'),current=menu.value
+  menu.replaceChildren(new Option('全部专题',''),...data.settings.projects.map(p=>new Option(p.name,p.name)))
+  if (data.settings.projects.some(p=>p.name===current)) menu.value=current
+  menu.hidden=!data.settings.projects.length
   document.body.classList.toggle('newBoard',!data.items.length)
   const regions=data.settings.regions
   $('regionLabel').textContent=regions.length>1?regions.length+' 个地区':regions[0]||'设置地区'
@@ -154,7 +201,25 @@ function open(i) {
   $('article').scrollTop=0
 }
 const prefs=$('preferences')
-let editRevision
+let editRevision,page='personal'
+function addProject(project={name:'',terms:[]}) {
+  const row=document.createElement('div')
+  row.className='project'
+  row.innerHTML='<div class="row"><input aria-label="专题名" maxlength="30" placeholder="专题名，如 智能制造"><button type="button" class="icon" aria-label="移除专题">'+icon('close')+'</button></div><input aria-label="专题检索词" placeholder="检索词，如 工业机器人、数字孪生">'
+  const [name,terms]=row.querySelectorAll('input')
+  name.value=project.name
+  terms.value=project.terms.join('、')
+  row.querySelector('button').onclick=()=>{row.remove();preview()}
+  $('projects').append(row)
+  return name
+}
+$('addProject').onclick=()=>{addProject().focus();preview()}
+function projects() {
+  return Array.from($('projects').children,row=>{
+    const [name,terms]=row.querySelectorAll('input')
+    return {name:name.value.trim(),terms:parseWords(terms.value)}
+  })
+}
 const topicButtons=Object.keys(topics).map(name=>{
   const button=document.createElement('button')
   button.type='button'
@@ -171,12 +236,17 @@ function populate(settings) {
   $('regions').value=settings.regions.join('、')
   $('words').value=settings.keywords.join('、')
   $('home').value=settings.home
-  for (const key of ['scope','hours','limit']) $(key).value=settings[key]
-  for (const key of ['online','compact','showAI']) $(key).checked=settings[key]
+  $('projects').replaceChildren()
+  settings.projects.forEach(addProject)
+  for (const key of ['sites','exclude']) $(key).value=settings[key].join('、')
+  for (const key of ['scope','hours','limit','lens']) $(key).value=settings[key]
+  for (const key of ['online','compact','showAI','sitesOnly']) $(key).checked=settings[key]
   preview()
 }
 function draft() {
   return validateFocus({
+    projects:projects(),lens:$('lens').value.trim(),exclude:parseWords($('exclude').value),
+    sites:parseWords($('sites').value),sitesOnly:$('sitesOnly').checked,
     scope:$('scope').value,hours:$('hours').valueAsNumber,limit:$('limit').valueAsNumber,
     regions:parseWords($('regions').value),
     topics:topicButtons.filter(b=>b.ariaPressed==='true').map(b=>b.textContent),
@@ -185,45 +255,184 @@ function draft() {
   })
 }
 function preview() {
+  if (prefs.open && page==='models') return
+  $('addProject').disabled=$('projects').childElementCount>=12
   $('prefError').textContent=''
+  $('copyAgent').disabled=true
   try {
     const settings=draft()
+    const dirty=JSON.stringify(settings)!==JSON.stringify(validateFocus(data.settings))
+    $('copyAgent').disabled=dirty
     $('planText').textContent=plan(settings)
-    const count=data.items.filter(i=>matchFocus(i,settings)).length
-    $('hits').textContent=settings.regions.length||settings.topics.length||settings.keywords.length?'当前匹配 '+count+' 条':'未设置关注点'
+    const count=data.items.filter(i=>!excluded(i,settings) && matchFocus(i,settings)).length
+    $('hits').textContent=settings.regions.length||settings.topics.length||settings.keywords.length||settings.projects.length||settings.sitesOnly?'近期匹配 '+count+' 条':'未设置关注点'
   } catch (error) {
     $('prefError').textContent=error.message
     $('planText').textContent='请先修正设置'
     $('hits').textContent=''
   }
 }
-function showPage(monitor) {
-  $('personal').hidden=monitor
-  $('monitor').hidden=!monitor
-  $('monitorTab').ariaPressed=String(monitor)
-  $('personalTab').ariaPressed=String(!monitor)
-  prefs.scrollTop=0
+let models,modelRequest=0
+function displayModel() {
+  const provider=$('apiProvider').value
+  const saved=models?.[provider]
+  $('apiKey').value=''
+  $('modelId').value=saved?.model||''
+  $('apiStatus').textContent=!models?'读取中…':saved?'本机已保存':'尚未在此配置'
+  $('apiKey').placeholder=saved?'已保存，留空保留原密钥':'粘贴此供应商的 API Key'
+  $('keyHint').textContent=saved?'原密钥不会显示。填写新密钥后保存即可替换。':'各家配置独立保存。这里的配置优先于环境变量。'
+  $('scanText').textContent='node ingest.mjs scan '+provider
+  $('prefError').textContent=''
+  for (const id of ['modelId','apiKey','apiProvider','save']) $(id).disabled=!models
+  $('removeApi').disabled=!saved
 }
-$('personalTab').onclick=()=>showPage(false)
-$('monitorTab').onclick=()=>showPage(true)
-function openSettings(monitor=false) {
+async function editModel(action='load') {
+  const provider=$('apiProvider').value
+  const revision=models?.[provider]?.revision??null
+  const remove=action==='remove'
+  const key=$('apiKey').value.trim(),model=$('modelId').value.trim()
+  if (action==='load') {
+    models=null
+    displayModel()
+  } else if (remove) {
+    if (!confirm('移除此供应商在看板保存的模型和密钥？环境变量和供应商账户不受影响。')) return
+  } else if (!model || (!revision && !key)) {
+    $('prefError').textContent='请填写模型 ID 和对应的 API Key'
+    return
+  }
+  const id=++modelRequest
+  for (const field of ['modelId','apiKey','apiProvider','save','removeApi']) $(field).disabled=true
+  try {
+    const options=action==='load'?{}:{method:'PUT',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify(remove?{provider,revision,remove}:{provider,revision,model,key})}
+    const res=await fetch('/api/models',{...options,signal:AbortSignal.timeout(6000)})
+    if (!res.ok) throw Error(res.status===409?'配置已在其他页面更新，请重新打开此页':
+      res.status===400?'请检查模型 ID 和密钥格式，密钥不能包含空格或换行':'无法访问本机 API 配置')
+    const result=await res.json()
+    if (id!==modelRequest) return
+    models=result
+    displayModel()
+    if (action!=='load') notify(remove?'已移除本机配置':'已保存模型和密钥')
+  } catch (error) {
+    if (id!==modelRequest) return
+    $('prefError').textContent=error.name==='Error'?error.message:'请检查本地服务后重试'
+    if (!models) $('apiStatus').textContent='读取失败'
+    else {
+      for (const field of ['modelId','apiKey','apiProvider','save']) $(field).disabled=false
+      $('removeApi').disabled=!revision
+    }
+  }
+}
+function clearModelForm() {
+  modelRequest++
+  $('apiKey').value=''
+  $('modelId').value=''
+  models=null
+}
+prefs.addEventListener('close',clearModelForm)
+$('apiProvider').onchange=displayModel
+$('removeApi').onclick=()=>editModel('remove')
+$('copyScan').onclick=()=>copyText($('scanText').textContent,'采集命令')
+function showPage(key) {
+  if (key===page && prefs.open) return
+  if (page==='models') clearModelForm()
+  page=key
+  for (const btn of $('prefPages').children) {
+    const active=key===btn.dataset.page
+    btn.ariaPressed=String(active)
+    $(btn.dataset.page).hidden=!active
+  }
+  $('prefBody').scrollTop=0
+  const editing=page==='models'
+  $('reset').hidden=editing
+  $('removeApi').hidden=!editing
+  $('save').textContent=editing?'保存 API 配置':'保存设置'
+  $('save').disabled=false
+  if (editing) editModel()
+  else preview()
+}
+$('prefPages').onclick=e=>{if(e.target.dataset.page) showPage(e.target.dataset.page)}
+function openSettings(key='personal') {
+  if (!data.revision) return
   editRevision=data.revision
   populate(data.settings)
-  showPage(monitor)
+  showPage(key)
   prefs.showModal()
-  prefs.scrollTop=0
+  $('prefBody').scrollTop=0
 }
 $('settings').onclick=$('configure').onclick=()=>openSettings()
-$('planLink').onclick=()=>openSettings(true)
-$('startApi').onclick=()=>{
-  openSettings(true)
-  $('apiGuide').open=true
-  $('apiGuide').scrollIntoView({block:'center'})
+$('planLink').onclick=()=>openSettings('monitor')
+$('startApi').onclick=()=>openSettings('models')
+$('apiGuide').onclick=()=>showPage('models')
+$('fillApiSettings').onclick=()=>{
+  $('apiProvider').value=$('provider').value
+  openSettings('models')
 }
 $('copyAgent').onclick=$('startAgent').onclick=async()=>{
   try {await navigator.clipboard.writeText(agentTask);notify('已复制可复用的 Agent 指令')}
   catch {window.prompt('请手动复制 Agent 指令',agentTask)}
 }
+async function copyText(value,label) {
+  try {await navigator.clipboard.writeText(value);notify('已复制'+label)}
+  catch {window.prompt('请手动复制'+label,value)}
+}
+let byApi=false,previewId=0
+async function showGoal() {
+  const id=++previewId
+  const temporary=$('fillTopic').value==='temp'
+  $('quickGoal').hidden=!temporary
+  const topic=temporary?$('tempTopic').value.trim():''
+  let w=data.fills.find(w=>w.key===$('fillTopic').value)
+  const days=Number($('fillDays').value),rounds=$('fillRounds').valueAsNumber,limit=$('fillLimit').valueAsNumber
+  $('byApi').ariaPressed=String(byApi)
+  $('byAgent').ariaPressed=String(!byApi)
+  $('providerLabel').hidden=$('apiBudget').hidden=!byApi
+  $('tokenBudget').disabled=!byApi
+  $('cmdTitle').textContent=byApi?'查看终端命令':'查看目标指令'
+  $('cmdAction').textContent=byApi?'复制连续填充命令':'复制目标指令'
+  $('cmdHelp').textContent=byApi?'保存对应供应商的 API 配置后，在项目目录的终端执行命令。会产生费用，按 Ctrl+C 停止。':'交给项目目录下能联网的 Agent 执行。使用 Agent 额度，不调用模型 API。'
+  const valid=$('fillForm').checkValidity()
+  $('cmdText').textContent=$('fillStats').textContent=$('budget').textContent=''
+  $('copyFill').disabled=true
+  if (temporary) {
+    try {temporaryTopic(topic)} catch(error) { $('nextFill').textContent=error.message; return }
+    $('nextFill').textContent='正在核对本地进度…'
+    try {
+      const res=await fetch('/api/fill-preview?'+new URLSearchParams({topic}),{signal:AbortSignal.timeout(5000)})
+      if (!res.ok) throw Error()
+      w=await res.json()
+    } catch {if(id===previewId) $('nextFill').textContent='本地进度读取失败，请重试';return}
+    if (id!==previewId) return
+  }
+  $('copyFill').disabled=!w || w.done || !valid
+  if ($('copyFill').disabled) {
+    $('nextFill').textContent=!w?'专题已变更，请重新打开填充模式':w.done?'当前范围已填充完毕':'轮数、条数限 1–30，Token 预算需为正整数'
+    return
+  }
+  const start=new Date(Math.max(Date.UTC(2000,0,1),Date.parse(w.end)-(days*rounds-1)*86400000)).toISOString().slice(0,10)
+  $('nextFill').textContent='从 '+w.end+' 向前检索至 '+start
+  $('fillStats').textContent='此范围已完成 '+w.rounds+' 轮，累计新增 '+w.added+' 条。'
+  $('budget').textContent='本次最多 '+rounds+' 轮、'+rounds*limit+' 条。重复原文跳过，失败即停止。'
+  $('cmdText').textContent=fillCommand({scope:w.key,topic,days,rounds,limit,tokens:$('tokenBudget').valueAsNumber},byApi?$('provider').value:'')
+}
+$('fillLink').onclick=$('startFill').onclick=()=>{
+  if (!data.fills) return
+  $('fillForm').reset()
+  $('fillTopic').replaceChildren(new Option('临时专题 · 仅本次','temp'),...data.fills.map(w=>new Option(w.topic||'按当前采集范围',w.key)))
+  $('fillTopic').value=data.fills.find(w=>w.topic===$('projectFilter').value)?.key||data.fills[0].key
+  $('fillLimit').value=data.settings.limit
+  byApi=false
+  showGoal()
+  $('fill').showModal()
+  $('fill').scrollTop=0
+}
+$('byAgent').onclick=()=>{byApi=false;showGoal()}
+$('byApi').onclick=()=>{byApi=true;showGoal()}
+$('fillForm').oninput=showGoal
+$('fillForm').onsubmit=e=>e.preventDefault()
+$('exitFill').onclick=()=>$('fill').close()
+$('copyFill').onclick=()=>copyText($('cmdText').textContent,byApi?'终端命令':'目标指令')
+$('copyFolder').onclick=()=>copyText('data/library/','项目内相对路径')
 $('dismiss').onclick=()=>prefs.close()
 $('location').onclick=()=>{ $('settings').click(); $('regions').focus() }
 $('items').addEventListener('click',e=>{
@@ -234,14 +443,22 @@ $('prefForm').oninput=preview
 $('prefForm').noValidate=true
 $('prefForm').onsubmit=async e=>{
   e.preventDefault()
+  if (page==='models') return editModel('save')
   $('save').disabled=true
   try {
     const settings=draft()
     const res=await fetch('/api/focus',{method:'PUT',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({settings,revision:editRevision}),signal:AbortSignal.timeout(6000)})
     if (!res.ok) throw Error(res.status===409?'设置已被更新，请刷新页面后重试':'无法保存，请检查本地服务')
-    Object.assign(data,await res.json())
-    prefs.close()
+    const saved=await res.json()
+    const next=await fetch('/api/board')
+    if (!next.ok) throw Error('已保存，请刷新看板查看最新进度')
+    data=await next.json()
+    data.items=data.items.filter(i=>!excluded(i,data.settings))
+    editRevision=saved.revision
+    etag=next.headers.get('etag')
+    if (page==='monitor') populate(data.settings)
+    else prefs.close()
     choose(tab)
     notify('已保存设置')
   } catch (error) {
@@ -268,8 +485,9 @@ document.addEventListener('click',e=>{
   const button=e.target.closest('button')
   if (!button) return
   const d=button.dataset
-  if ('read' in d) open(data.items[d.read])
-  if ('copy' in d) copy(data.items[d.copy])
+  const resolve=id=>id.startsWith('L')?results[Number(id.slice(1))]:data.items[id]
+  if ('read' in d) open(resolve(d.read))
+  if ('copy' in d) copy(resolve(d.copy))
 })
 $('copyAll').onclick=()=>copy(selected)
 $('close').onclick=()=>$('article').close()
@@ -281,8 +499,11 @@ async function poll() {
     if (response.status!==304) {
       if (!response.ok) throw Error()
       const next=await response.json()
+      next.items=next.items.filter(i=>!excluded(i,next.settings))
       if (data.revision!==next.revision) filter=next.settings.home
       data=next
+      if ($('fill').open) showGoal()
+      if (prefs.open && editRevision===data.revision) preview()
       $('settings').disabled=!data.revision
       etag=response.headers.get('etag')
       draw()

@@ -38,17 +38,17 @@ function str(val, max, min=1) {
   return val.trim()
 }
 
-export function canonical(raw) {
+export function canonical(raw,extra=[]) {
   const url = new URL(str(raw,1024))
   check(url.protocol==='https:' && !url.username && !url.password && !url.port &&
-    domains.some(d=>url.hostname===d || url.hostname.endsWith('.'+d)) &&
+    [...domains,...extra].some(d=>url.hostname===d || url.hostname.endsWith('.'+d)) &&
     url.pathname.length>1, '需要名单内机构的 HTTPS 原文链接')
   url.hash=''
   for (const k of [...url.searchParams.keys()]) if (/^(utm_|ref_aid|nav_crystal)/i.test(k)) url.searchParams.delete(k)
   return url.href
 }
 
-function validate(item, evidence) {
+function validate(item, evidence, extra) {
   const {category,major,related,published} = item
   check(['会议','经济','科技','周边'].includes(category) && typeof major==='boolean' && typeof related==='boolean','分类或标记错误')
   check(typeof published==='string' && /^20\d\d-\d\d-\d\d(T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d\+08:00)?$/.test(published) &&
@@ -56,7 +56,7 @@ function validate(item, evidence) {
     (published.length===10 ? Date.parse(published+'T00:00:00+08:00') : Date.parse(published)) <= Date.now(), '请使用北京时间的真实发布日期，不能晚于现在')
   check(Array.isArray(item.sources) && item.sources.length>=1 && item.sources.length<=8,'需要 1–8 个来源')
   const sources = item.sources.map(s=>{
-    const url = canonical(s.url)
+    const url = canonical(s.url,extra)
     check(!evidence || evidence.has(url),'链接未出现在搜索证据中')
     return {name:str(s.name,42),url}
   })
@@ -80,9 +80,9 @@ export function record(db,provider,status,count) {
   db.exec('DELETE FROM scans WHERE id <= (SELECT max(id)-168 FROM scans)')
 }
 
-export function ingest(db,batch,provider='Agent',evidence) {
+export function ingest(db,batch,provider='Agent',evidence,{history=false,extra=[],skip}={}) {
   check(['partial','ok'].includes(batch.status) && Array.isArray(batch.items) && batch.items.length<=30,'批次格式错误')
-  const rows = batch.items.map(x=>validate(x,evidence))
+  const rows = batch.items.map(x=>validate(x,evidence,extra))
   check(new Set(rows.map(i=>i.sources[0].url)).size===rows.length,'批次内主来源重复')
   const find = db.prepare('SELECT published,body FROM events WHERE url=?')
   const write = db.prepare('INSERT OR REPLACE INTO events(url,published,body) VALUES(?,?,?)')
@@ -93,7 +93,7 @@ export function ingest(db,batch,provider='Agent',evidence) {
       const url = row.sources[0].url
       const old = find.get(url)
       const body = JSON.stringify(row)
-      if (old?.body===body) continue
+      if ((history && old) || old?.body===body || skip?.(row)) continue
       if (old) {
         check(old.published.slice(0,10)===row.published.slice(0,10),'同一原文发布日期不可跨日修改')
         check(!JSON.parse(old.body).report || row.report,'不能覆盖已有深读')
@@ -101,7 +101,7 @@ export function ingest(db,batch,provider='Agent',evidence) {
       write.run(url,row.published,body)
       changed++
     }
-    record(db,provider,batch.status,changed)
+    if (!history) record(db,provider,batch.status,changed)
     db.exec('COMMIT')
     return changed
   } catch (err) {
